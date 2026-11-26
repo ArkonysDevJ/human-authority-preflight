@@ -27,6 +27,7 @@ class Outcome(str, Enum):
     READ = "read"
     APPROVED = "approved"
     DENIED = "denied"
+    EXPIRED = "expired"
     EXECUTED = "executed"
     REPLAYED = "replayed"
     REJECTED = "rejected"

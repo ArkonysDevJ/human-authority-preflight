@@ -5,7 +5,7 @@ Observer CLI for monitoring HAP resource state.
 import json
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from hap.config import load_config
 from hap.db import execute_query, get_connection
@@ -60,12 +60,12 @@ def read_and_print(config: object) -> int:
 
             output = {
                 "counters": counters,
-                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "timestamp": datetime.now(UTC).isoformat(),
             }
 
             print(json.dumps(output))
             return 0
 
-    except Exception as e:
+    except Exception:
         print(json.dumps({"error": "observation failed"}), file=sys.stderr)
         return 1

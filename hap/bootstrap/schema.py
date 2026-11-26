@@ -40,7 +40,8 @@ CREATE TABLE IF NOT EXISTS hap.requests (
     operation TEXT NOT NULL,
     params JSONB NOT NULL,
     target TEXT NOT NULL,
-    status TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'denied', 'expired', 'executed', 'failed')),
+    status TEXT NOT NULL
+        CHECK (status IN ('pending', 'approved', 'denied', 'expired', 'executed', 'failed')),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     expires_at TIMESTAMPTZ NOT NULL,
     result JSONB,
@@ -61,7 +62,7 @@ CREATE TABLE IF NOT EXISTS hap.approvals (
     decided_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     consumed BOOLEAN NOT NULL DEFAULT FALSE,
     consumed_at TIMESTAMPTZ,
-    FOREIGN KEY (request_id, operation, target) 
+    FOREIGN KEY (request_id, operation, target)
         REFERENCES hap.requests(request_id, operation, target)
 );
 """
@@ -151,8 +152,10 @@ CREATE TRIGGER enforce_orphan_volume
 # Indexes
 CREATE_INDEXES = """
 CREATE INDEX IF NOT EXISTS idx_requests_status ON hap.requests(status);
-CREATE INDEX IF NOT EXISTS idx_requests_expires_at ON hap.requests(expires_at) WHERE status IN ('pending', 'approved');
-CREATE UNIQUE INDEX IF NOT EXISTS idx_approvals_request_unconsumed ON hap.approvals(request_id) WHERE NOT consumed;
+CREATE INDEX IF NOT EXISTS idx_requests_expires_at ON hap.requests(expires_at)
+    WHERE status IN ('pending', 'approved');
+CREATE UNIQUE INDEX IF NOT EXISTS idx_approvals_request_unconsumed
+    ON hap.approvals(request_id) WHERE NOT consumed;
 CREATE INDEX IF NOT EXISTS idx_approvals_consumed ON hap.approvals(consumed) WHERE NOT consumed;
 CREATE INDEX IF NOT EXISTS idx_invocation_history_request ON hap.invocation_history(request_id);
 CREATE INDEX IF NOT EXISTS idx_invocation_history_invoked_at ON hap.invocation_history(invoked_at);

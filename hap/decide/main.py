@@ -4,7 +4,6 @@ Decision CLI for approving or denying requests.
 
 import json
 import sys
-from datetime import datetime, timezone
 from uuid import UUID
 
 from hap.config import load_config
@@ -100,7 +99,7 @@ def decide() -> int:
                 execute_command(
                     conn,
                     """
-                    INSERT INTO hap.approvals 
+                    INSERT INTO hap.approvals
                     (request_id, operation, target, approved, decided_at, consumed)
                     VALUES (%s, %s, %s, %s, NOW(), FALSE)
                     """,
@@ -114,7 +113,7 @@ def decide() -> int:
                 execute_command(
                     conn,
                     """
-                    UPDATE hap.requests 
+                    UPDATE hap.requests
                     SET status = %s, outcome = %s, updated_at = NOW()
                     WHERE request_id = %s
                     """,
@@ -143,6 +142,6 @@ def decide() -> int:
                 print(json.dumps(response))
                 return 0
 
-    except Exception as e:
+    except Exception:
         print(json.dumps({"error": "decision failed"}), file=sys.stderr)
         return 1

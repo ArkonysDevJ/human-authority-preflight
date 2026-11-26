@@ -5,8 +5,9 @@ Provides role-specific connection pools and transaction helpers.
 """
 
 import logging
+from collections.abc import Generator
 from contextlib import contextmanager
-from typing import Any, Generator
+from typing import Any
 
 import psycopg
 from psycopg import Connection
@@ -88,7 +89,10 @@ def transaction(
         DatabaseError: If transaction fails
     """
     try:
-        with conn.transaction(isolation_level=isolation_level):
+        # Set isolation level and begin transaction
+        with conn.cursor() as cur:
+            cur.execute(f"SET TRANSACTION ISOLATION LEVEL {isolation_level}")
+        with conn.transaction():
             yield conn
     except psycopg.Error as e:
         logger.error(f"Transaction failed: {e}")
@@ -115,7 +119,8 @@ def execute_query(
     try:
         with conn.cursor() as cur:
             cur.execute(query, params or ())
-            return cur.fetchall()  # type: ignore
+            results = cur.fetchall()
+            return list(results) if results else []
     except psycopg.Error as e:
         logger.error(f"Query failed: {query}")
         raise DatabaseError("Query execution failed") from e

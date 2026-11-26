@@ -6,17 +6,17 @@ semantics, approval consumption and rollback detection.
 """
 
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
 from psycopg import Connection
 
-from hap.catalog import extract_target, get_operation
+from hap.catalog import extract_target
 from hap.config import Config
 from hap.db import execute_command, execute_query
-from hap.errors import IndeterminateError, NotFoundError, RejectedError
-from hap.models import Outcome, RequestModel, RequestStatus, build_rejection, build_response
+from hap.errors import NotFoundError, RejectedError
+from hap.models import Outcome, RequestModel, RequestStatus, build_response
 from hap.validation import validate_operation, validate_params
 
 logger = logging.getLogger(__name__)
@@ -61,14 +61,14 @@ def create_request(
     # Calculate expiry
     ttl_seconds = config.request_ttl_seconds
     request_id = uuid4()
-    created_at = datetime.now(timezone.utc)
+    created_at = datetime.now(UTC)
     expires_at = created_at + timedelta(seconds=ttl_seconds)
 
     # Insert request
     execute_command(
         conn,
         """
-        INSERT INTO hap.requests 
+        INSERT INTO hap.requests
         (request_id, operation, params, target, status, created_at, expires_at, outcome, result)
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NULL)
         """,
@@ -161,7 +161,7 @@ def get_request(
             execute_command(
                 conn,
                 """
-                UPDATE hap.requests 
+                UPDATE hap.requests
                 SET status = %s, outcome = %s, updated_at = NOW()
                 WHERE request_id = %s AND status IN ('pending', 'approved')
                 """,
@@ -318,7 +318,7 @@ def execute_request(
         execute_command(
             conn,
             """
-            UPDATE hap.requests 
+            UPDATE hap.requests
             SET status = %s, outcome = %s, updated_at = NOW()
             WHERE request_id = %s
             """,
@@ -340,7 +340,7 @@ def execute_request(
     approval_rows = execute_query(
         conn,
         """
-        SELECT * FROM hap.approvals 
+        SELECT * FROM hap.approvals
         WHERE request_id = %s AND operation = %s AND target = %s AND NOT consumed
         FOR UPDATE
         """,
@@ -400,7 +400,7 @@ def execute_request(
     execute_command(
         conn,
         """
-        UPDATE hap.requests 
+        UPDATE hap.requests
         SET status = %s, result = %s, outcome = %s, updated_at = NOW()
         WHERE request_id = %s
         """,
