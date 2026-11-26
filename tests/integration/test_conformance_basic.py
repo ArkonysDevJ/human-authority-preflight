@@ -29,7 +29,7 @@ def test_c01_pending_request_no_effect(config: Config, executor_conn: psycopg.Co
             response = create_request(conn, config, "increment", {"counter": "A"})
 
     assert response["status"] == "pending"
-    request_id = response["request_id"]
+    _ = response["request_id"]  # Request created but not used further in this test
 
     # Verify counter unchanged
     with executor_conn.cursor() as cur:
@@ -60,7 +60,10 @@ def test_c02_denied_request_no_effect(config: Config, executor_conn: psycopg.Con
 
     # Deny request
     with executor_conn.cursor() as cur:
-        cur.execute("SELECT request_id, operation, target FROM hap.requests WHERE request_id = %s", (request_id,))
+        cur.execute(
+            "SELECT request_id, operation, target FROM hap.requests WHERE request_id = %s",
+            (request_id,),
+        )
         row = cur.fetchone()
         assert row is not None
 
@@ -116,7 +119,10 @@ def test_c03_one_approval_one_effect(config: Config, executor_conn: psycopg.Conn
 
     # Approve request
     with executor_conn.cursor() as cur:
-        cur.execute("SELECT request_id, operation, target FROM hap.requests WHERE request_id = %s", (request_id,))
+        cur.execute(
+            "SELECT request_id, operation, target FROM hap.requests WHERE request_id = %s",
+            (request_id,),
+        )
         row = cur.fetchone()
         assert row is not None
 
@@ -128,7 +134,8 @@ def test_c03_one_approval_one_effect(config: Config, executor_conn: psycopg.Conn
             (request_id, row[1], row[2]),
         )
         cur.execute(
-            "UPDATE hap.requests SET status = 'approved', outcome = 'approved' WHERE request_id = %s",
+            "UPDATE hap.requests SET status = 'approved', outcome = 'approved' "
+            "WHERE request_id = %s",
             (request_id,),
         )
         executor_conn.commit()
