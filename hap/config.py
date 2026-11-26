@@ -10,7 +10,6 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-
 logger = logging.getLogger(__name__)
 
 
@@ -62,8 +61,8 @@ def load_config() -> Config:
 
     try:
         port = int(port_str)
-    except ValueError:
-        raise ValueError(f"HAP_DB_PORT must be an integer, got: {port_str}")
+    except ValueError as e:
+        raise ValueError(f"HAP_DB_PORT must be an integer, got: {port_str}") from e
 
     name = os.getenv("HAP_DB_NAME")
     if not name:
@@ -84,8 +83,8 @@ def load_config() -> Config:
     ttl_str = os.getenv("HAP_REQUEST_TTL_SECONDS", "90")
     try:
         ttl = int(ttl_str)
-    except ValueError:
-        raise ValueError(f"HAP_REQUEST_TTL_SECONDS must be an integer, got: {ttl_str}")
+    except ValueError as e:
+        raise ValueError(f"HAP_REQUEST_TTL_SECONDS must be an integer, got: {ttl_str}") from e
 
     if ttl <= 0:
         raise ValueError(f"HAP_REQUEST_TTL_SECONDS must be greater than 0, got: {ttl}")

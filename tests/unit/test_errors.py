@@ -2,9 +2,7 @@
 Unit tests for error sanitization (GF-INV-10).
 """
 
-import psycopg
 
-import pytest
 
 from hap.errors import (
     DatabaseError,

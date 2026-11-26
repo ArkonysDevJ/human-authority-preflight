@@ -2,8 +2,9 @@
 Parameter validation against catalog schemas.
 """
 
-import jsonschema
 from typing import Any
+
+import jsonschema
 
 from hap.catalog import get_operation
 from hap.errors import ValidationError

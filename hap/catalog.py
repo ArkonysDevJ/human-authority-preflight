@@ -6,7 +6,6 @@ Defines available operations, their parameter schemas and failure modes.
 
 from typing import Any
 
-
 # E1 catalog: one operation (increment) with counter parameter
 CATALOG: dict[str, dict[str, Any]] = {
     "increment": {

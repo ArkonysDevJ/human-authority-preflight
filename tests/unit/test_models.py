@@ -2,10 +2,8 @@
 Unit tests for data models, status transitions and response shapes.
 """
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import uuid4
-
-import pytest
 
 from hap.models import (
     Outcome,
@@ -59,21 +57,21 @@ def test_valid_status_transition_approved_to_executed() -> None:
 
 def test_valid_status_transition_pending_to_denied() -> None:
     """Test valid transition from pending to denied."""
-    status = RequestStatus.PENDING
+    _ = RequestStatus.PENDING  # Starting state (unused after transition)
     new_status = RequestStatus.DENIED
     assert new_status == "denied"
 
 
 def test_valid_status_transition_pending_to_expired() -> None:
     """Test valid transition from pending to expired."""
-    status = RequestStatus.PENDING
+    _ = RequestStatus.PENDING  # Starting state (unused after transition)
     new_status = RequestStatus.EXPIRED
     assert new_status == "expired"
 
 
 def test_valid_status_transition_approved_to_expired() -> None:
     """Test valid transition from approved to expired."""
-    status = RequestStatus.APPROVED
+    _ = RequestStatus.APPROVED  # Starting state (unused after transition)
     new_status = RequestStatus.EXPIRED
     assert new_status == "expired"
 
@@ -96,8 +94,8 @@ def test_outcome_mapping_for_status() -> None:
 def test_response_shape_construction() -> None:
     """Test response shape contains all required fields."""
     request_id = uuid4()
-    created_at = datetime.now(timezone.utc)
-    expires_at = datetime.now(timezone.utc)
+    created_at = datetime.now(UTC)
+    expires_at = datetime.now(UTC)
 
     request = RequestModel(
         request_id=request_id,
@@ -127,8 +125,8 @@ def test_response_shape_construction() -> None:
 def test_response_shape_field_types() -> None:
     """Test response shape field types are correct."""
     request_id = uuid4()
-    created_at = datetime(2026, 11, 25, 22, 50, 0, tzinfo=timezone.utc)
-    expires_at = datetime(2026, 11, 25, 22, 51, 30, tzinfo=timezone.utc)
+    created_at = datetime(2026, 11, 25, 22, 50, 0, tzinfo=UTC)
+    expires_at = datetime(2026, 11, 25, 22, 51, 30, tzinfo=UTC)
 
     request = RequestModel(
         request_id=request_id,
@@ -172,8 +170,8 @@ def test_response_shape_field_types() -> None:
 def test_response_shape_with_null_result() -> None:
     """Test response shape with null result."""
     request_id = uuid4()
-    created_at = datetime.now(timezone.utc)
-    expires_at = datetime.now(timezone.utc)
+    created_at = datetime.now(UTC)
+    expires_at = datetime.now(UTC)
 
     request = RequestModel(
         request_id=request_id,

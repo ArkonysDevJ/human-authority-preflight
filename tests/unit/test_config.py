@@ -3,12 +3,11 @@ Unit tests for configuration loading and TTL validation.
 """
 
 import os
-from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
-from hap.config import load_config, validate_config
+from hap.config import load_config
 
 
 def test_default_ttl() -> None:
