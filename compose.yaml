@@ -1,0 +1,85 @@
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: hap
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - hap_network
+
+  bootstrap:
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM python:3.12-slim
+        WORKDIR /app
+        COPY pyproject.toml .
+        COPY hap hap/
+        RUN pip install --no-cache-dir -e .
+    environment:
+      HAP_DB_HOST: db
+      HAP_DB_PORT: "5432"
+      HAP_DB_NAME: hap
+      HAP_SECRET_DIR: /run/secrets
+      HAP_ADMIN_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
+      - hap_executor_password
+      - hap_agent_password
+      - hap_observer_password
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - hap_network
+    command: python -m hap.bootstrap
+
+  tests:
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM python:3.12-slim
+        WORKDIR /app
+        COPY pyproject.toml .
+        COPY hap hap/
+        COPY tests tests/
+        RUN pip install --no-cache-dir -e ".[dev]"
+    environment:
+      HAP_DB_HOST: db
+      HAP_DB_PORT: "5432"
+      HAP_DB_NAME: hap
+      HAP_SECRET_DIR: /run/secrets
+      HAP_REQUEST_TTL_SECONDS: "90"
+      PYTEST_CURRENT_TEST: ""
+    secrets:
+      - hap_executor_password
+      - hap_agent_password
+      - hap_observer_password
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+    networks:
+      - hap_network
+    command: python -m pytest tests/integration -v
+
+secrets:
+  postgres_password:
+    file: ${HAP_SECRETS_BASE:?HAP_SECRETS_BASE env var required}/postgres.txt
+  hap_executor_password:
+    file: ${HAP_SECRETS_BASE}/hap_executor.txt
+  hap_agent_password:
+    file: ${HAP_SECRETS_BASE}/hap_agent.txt
+  hap_observer_password:
+    file: ${HAP_SECRETS_BASE}/hap_observer.txt
+
+networks:
+  hap_network:
+    driver: bridge
