@@ -7,7 +7,7 @@ import pytest
 
 from hap.config import Config
 from hap.db import get_connection, transaction
-from hap.executor import create_request, execute_request, get_request
+from hap.executor import create_request, execute_request
 
 
 def test_c01_pending_request_no_effect(config: Config, executor_conn: psycopg.Connection) -> None:
