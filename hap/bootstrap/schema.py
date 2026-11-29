@@ -9,23 +9,6 @@ CREATE_SCHEMA = """
 CREATE SCHEMA IF NOT EXISTS hap;
 """
 
-# Role creation (requires superuser)
-CREATE_ROLES = """
-DO $$
-BEGIN
-    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'hap_executor') THEN
-        CREATE ROLE hap_executor WITH LOGIN PASSWORD %(executor_password)s;
-    END IF;
-    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'hap_agent') THEN
-        CREATE ROLE hap_agent WITH LOGIN PASSWORD %(agent_password)s;
-    END IF;
-    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'hap_observer') THEN
-        CREATE ROLE hap_observer WITH LOGIN PASSWORD %(observer_password)s;
-    END IF;
-END
-$$;
-"""
-
 # Resource table
 CREATE_RESOURCE_TABLE = """
 CREATE TABLE IF NOT EXISTS hap.resource (
@@ -213,11 +196,26 @@ BOOTSTRAP_STATEMENTS = [
 ]
 
 
+LOGIN_ROLES = ("hap_executor", "hap_agent", "hap_observer")
+
+
 def role_password_guc(role: str) -> str:
     """Return the transaction-local setting name that carries the password of ``role``."""
-    raise NotImplementedError("role_password_guc")
+    return f"hap_bootstrap.password_{role}"
 
 
 def role_setup_statement(role: str) -> sql.Composed:
-    """Return the DO block that creates ``role`` and sets its password if it is new."""
-    raise NotImplementedError("role_setup_statement")
+    """
+    Return the DO block that creates ``role`` and sets its password if it is new.
+
+    The block holds no password and no bound parameter. It reads the password from the
+    transaction-local setting that bootstrap fills with a bound ``set_config`` call, and
+    builds the role statement on the server with ``format('%I', '%L')``.
+    """
+    return sql.SQL(
+        "DO $$ BEGIN "
+        "IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = {role}) THEN "
+        "EXECUTE format('CREATE ROLE %I LOGIN PASSWORD %L', {role}, current_setting({guc})); "
+        "END IF; "
+        "END $$"
+    ).format(role=sql.Literal(role), guc=sql.Literal(role_password_guc(role)))

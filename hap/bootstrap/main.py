@@ -5,115 +5,86 @@ Bootstrap HAP database schema and roles.
 import logging
 import os
 import sys
+from pathlib import Path
 
 import psycopg
 from psycopg import sql
 
-from hap.bootstrap.schema import BOOTSTRAP_STATEMENTS, CREATE_ROLES
-from hap.config import load_config
+from hap.bootstrap.schema import (
+    BOOTSTRAP_STATEMENTS,
+    LOGIN_ROLES,
+    role_password_guc,
+    role_setup_statement,
+)
+from hap.config import load_config, load_password
 
 logger = logging.getLogger(__name__)
+
+DEFAULT_BOOTSTRAP_USER = "postgres"
+
+
+def all_schema_statements() -> list[sql.SQL]:
+    """Return every schema statement of ``BOOTSTRAP_STATEMENTS`` composed with ``psycopg.sql``."""
+    return [sql.SQL(statement) for _, statement in BOOTSTRAP_STATEMENTS]
+
+
+def _read_passwords(secret_dir: Path, admin_user: str) -> dict[str, str]:
+    """Read the admin password and the three role passwords, each from its own file."""
+    return {name: load_password(secret_dir, name) for name in (admin_user, *LOGIN_ROLES)}
 
 
 def bootstrap() -> int:
     """
-    Bootstrap HAP database schema, roles and permissions.
+    Bootstrap HAP database schema, roles and permissions in one transaction.
+
+    Every step is transactional in PostgreSQL, so a failure leaves nothing behind.
+    Passwords are set only for roles created by this run.
 
     Returns:
         Exit code (0 for success, non-zero for failure)
     """
     try:
         config = load_config()
+        admin_user = os.environ.get("HAP_BOOTSTRAP_USER") or DEFAULT_BOOTSTRAP_USER
+        passwords = _read_passwords(config.database.secret_dir, admin_user)
     except ValueError as e:
         print(f"Configuration error: {e}", file=sys.stderr)
         return 1
 
-    # Get role passwords from environment or files
     try:
-        executor_password = os.getenv("HAP_EXECUTOR_PASSWORD")
-        agent_password = os.getenv("HAP_AGENT_PASSWORD")
-        observer_password = os.getenv("HAP_OBSERVER_PASSWORD")
-
-        if not executor_password:
-            password_file = config.database.secret_dir / "hap_executor.txt"
-            if password_file.exists():
-                executor_password = password_file.read_text().strip()
-
-        if not agent_password:
-            password_file = config.database.secret_dir / "hap_agent.txt"
-            if password_file.exists():
-                agent_password = password_file.read_text().strip()
-
-        if not observer_password:
-            password_file = config.database.secret_dir / "hap_observer.txt"
-            if password_file.exists():
-                observer_password = password_file.read_text().strip()
-
-        if not all([executor_password, agent_password, observer_password]):
-            raise ValueError("Missing role passwords in environment or secret files")
-
-    except Exception as e:
-        print(f"Failed to load passwords: {e}", file=sys.stderr)
-        return 1
-
-    # Connect as postgres user (superuser) to create roles and schema
-    admin_password = os.getenv("HAP_ADMIN_PASSWORD")
-    if not admin_password:
-        admin_file = config.database.secret_dir / "postgres.txt"
-        if admin_file.exists():
-            admin_password = admin_file.read_text().strip()
-        else:
-            admin_file = config.database.secret_dir / "admin.txt"
-            if admin_file.exists():
-                admin_password = admin_file.read_text().strip()
-
-    if not admin_password:
-        print(
-            "HAP_ADMIN_PASSWORD environment variable or postgres.txt/admin.txt "
-            "file required for bootstrap",
-            file=sys.stderr,
+        conn = psycopg.connect(
+            host=config.database.host,
+            port=config.database.port,
+            dbname=config.database.name,
+            user=admin_user,
+            password=passwords[admin_user],
+            autocommit=False,
         )
-        return 1
-
-    conn_str = (
-        f"postgresql://postgres:{admin_password}@"
-        f"{config.database.host}:{config.database.port}/{config.database.name}"
-    )
-
-    try:
-        conn = psycopg.connect(conn_str, autocommit=True)
     except psycopg.Error as e:
-        print(f"Failed to connect to database: {e}", file=sys.stderr)
+        print(f"Failed to connect to database ({type(e).__name__})", file=sys.stderr)
         return 1
 
     try:
         with conn.cursor() as cur:
-            # Create roles first
             logger.info("Creating roles...")
-            cur.execute(
-                CREATE_ROLES,
-                {
-                    "executor_password": executor_password,
-                    "agent_password": agent_password,
-                    "observer_password": observer_password,
-                },
-            )
+            for role in LOGIN_ROLES:
+                cur.execute(
+                    "SELECT set_config(%s, %s, true)", (role_password_guc(role), passwords[role])
+                )
+            for role in LOGIN_ROLES:
+                cur.execute(role_setup_statement(role))
 
-            # Execute bootstrap statements
-            for name, statement in BOOTSTRAP_STATEMENTS:
-                logger.info(f"Executing {name}...")
+            for (name, _), statement in zip(BOOTSTRAP_STATEMENTS, all_schema_statements(), strict=False):
+                logger.info("Executing %s...", name)
                 cur.execute(statement)
 
+        conn.commit()
         print("Bootstrap completed successfully")
         return 0
 
     except psycopg.Error as e:
-        print(f"Bootstrap failed: {e}", file=sys.stderr)
+        conn.rollback()
+        print(f"Bootstrap failed ({type(e).__name__}, SQLSTATE {e.sqlstate})", file=sys.stderr)
         return 1
     finally:
         conn.close()
-
-
-def all_schema_statements() -> list[sql.Composed | sql.SQL]:
-    """Return every schema statement of ``BOOTSTRAP_STATEMENTS`` composed with ``psycopg.sql``."""
-    raise NotImplementedError("all_schema_statements")
