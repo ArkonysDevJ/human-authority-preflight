@@ -92,7 +92,7 @@ def build_rejection(
     operation: str = "",
     params: dict[str, Any] | None = None,
     outcome: str = "rejected",
-    status: str = "rejected",
+    status: str | None = "rejected",
 ) -> dict[str, Any]:
     """
     Build rejection response.
@@ -103,7 +103,7 @@ def build_rejection(
         operation: Operation name (if known)
         params: Parameters (if known)
         outcome: Outcome value (``rejected``, ``rolled_back`` or ``indeterminate``)
-        status: Status shown; ``unknown`` when no status may be claimed
+        status: Status shown; ``None`` when no claim about the status may be made
 
     Returns:
         Rejection response dictionary

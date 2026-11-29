@@ -6,7 +6,6 @@ semantics, approval consumption and rollback detection.
 """
 
 import logging
-from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -59,19 +58,19 @@ def create_request(
         logger.warning(f"Target extraction failed: {e}")
         raise RejectedError("invalid parameters") from e
 
-    # Calculate expiry
-    ttl_seconds = config.request_ttl_seconds
+    # The request id is generated before the insert so that a caller can reconcile with
+    # get_request if the commit result is unknown. Both timestamps come from the database
+    # clock at insertion; Python computes neither.
     request_id = uuid4()
-    created_at = datetime.now(UTC)
-    expires_at = created_at + timedelta(seconds=ttl_seconds)
-
-    # Insert request
-    execute_command(
+    rows = execute_query(
         conn,
         """
+        WITH t AS (SELECT clock_timestamp() AS ts)
         INSERT INTO hap.requests
         (request_id, operation, params, target, status, created_at, expires_at, outcome, result)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NULL)
+        SELECT %s, %s, %s, %s, %s, t.ts, t.ts + (%s::int * INTERVAL '1 second'), %s, NULL
+        FROM t
+        RETURNING created_at, expires_at
         """,
         (
             str(request_id),
@@ -79,12 +78,12 @@ def create_request(
             Jsonb(params),
             target,
             RequestStatus.PENDING.value,
-            created_at,
-            expires_at,
+            config.request_ttl_seconds,
             Outcome.CREATED.value,
         ),
     )
-
+    created_at = rows[0]["created_at"]
+    expires_at = rows[0]["expires_at"]
     # Record invocation
     execute_command(
         conn,
@@ -154,10 +153,10 @@ def get_request(
 
     # Check expiry if requested and status allows
     if check_expiry and request["status"] in ("pending", "approved"):
-        now_rows = execute_query(conn, "SELECT NOW() as now")
+        now_rows = execute_query(conn, "SELECT clock_timestamp() AS now")
         now = now_rows[0]["now"]
 
-        if now > request["expires_at"]:
+        if now >= request["expires_at"]:
             # Update to expired
             execute_command(
                 conn,
@@ -310,33 +309,6 @@ def execute_request(
         )
         raise RejectedError("not approved")
 
-    # Check deadline AFTER acquiring lock (GF-INV-05)
-    now_rows = execute_query(conn, "SELECT NOW() as now")
-    now = now_rows[0]["now"]
-
-    if now > request["expires_at"]:
-        # Expired during lock wait
-        execute_command(
-            conn,
-            """
-            UPDATE hap.requests
-            SET status = %s, outcome = %s, updated_at = NOW()
-            WHERE request_id = %s
-            """,
-            (RequestStatus.EXPIRED.value, Outcome.EXPIRED.value, str(request_id)),
-        )
-
-        execute_command(
-            conn,
-            """
-            INSERT INTO hap.invocation_history (request_id, operation, outcome)
-            VALUES (%s, %s, %s)
-            """,
-            (str(request_id), operation, Outcome.REJECTED.value),
-        )
-
-        raise RejectedError("expired")
-
     # Check approval (composite FK enforces binding - GF-INV-03)
     approval_rows = execute_query(
         conn,
@@ -380,6 +352,12 @@ def execute_request(
         raise RejectedError("resource not found")
 
     resource = resource_rows[0]
+
+    # Authorizing check (GF-INV-05): after the last lock relevant to the effect and
+    # immediately before the effect, on the database clock. Expired when now >= expires_at.
+    now_rows = execute_query(conn, "SELECT clock_timestamp() AS now")
+    if now_rows[0]["now"] >= request["expires_at"]:
+        return _record_expired(conn, request)
 
     # Apply effect (increment)
     new_value = resource["counter_value"] + 1
@@ -428,4 +406,42 @@ def execute_request(
         "expires_at": request["expires_at"].isoformat(),
         "result": result,
         "outcome": Outcome.EXECUTED.value,
+    }
+
+
+def _record_expired(conn: Connection[dict[str, Any]], request: dict[str, Any]) -> dict[str, Any]:
+    """
+    Record ``expired`` lazily and return a rejection that the caller commits.
+
+    The reply is returned, not raised, so the record is committed with the transaction.
+    The approval stays unconsumed and no effect was applied.
+    """
+    request_id = request["request_id"]
+    execute_command(
+        conn,
+        """
+        UPDATE hap.requests
+        SET status = %s, outcome = %s, updated_at = NOW()
+        WHERE request_id = %s
+        """,
+        (RequestStatus.EXPIRED.value, Outcome.EXPIRED.value, str(request_id)),
+    )
+    execute_command(
+        conn,
+        """
+        INSERT INTO hap.invocation_history (request_id, operation, outcome)
+        VALUES (%s, %s, %s)
+        """,
+        (str(request_id), request["operation"], Outcome.REJECTED.value),
+    )
+    return {
+        "request_id": str(request_id),
+        "operation": request["operation"],
+        "params": request["params"],
+        "status": RequestStatus.EXPIRED.value,
+        "created_at": request["created_at"].isoformat(),
+        "expires_at": request["expires_at"].isoformat(),
+        "result": None,
+        "outcome": Outcome.REJECTED.value,
+        "reason": "expired",
     }

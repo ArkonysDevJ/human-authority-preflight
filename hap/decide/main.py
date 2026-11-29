@@ -12,7 +12,7 @@ from psycopg import Connection
 from hap.config import load_startup_config
 from hap.db import execute_command, execute_query, get_connection, transaction
 from hap.errors import INDETERMINATE_REASON, IndeterminateError, RolledBackError
-from hap.models import Outcome, RequestStatus
+from hap.models import Outcome, RequestStatus, build_rejection
 
 
 def decide() -> int:
@@ -54,18 +54,30 @@ def decide() -> int:
     # printed until it has committed.
     failure: str | None = None
     response: dict[str, Any] | None = None
+    prior: list[str] = []
     try:
         with get_connection(config, "hap_executor") as conn:
             with transaction(conn):
-                failure, response = _decide_in_transaction(conn, request_id, action)
+                failure, response = _decide_in_transaction(conn, request_id, action, prior)
     except IndeterminateError:
-        print(
-            json.dumps({"error": INDETERMINATE_REASON}),
-            file=sys.stderr,
+        # No claim about the status: null, never stored.
+        reply = build_rejection(
+            INDETERMINATE_REASON,
+            request_id=str(request_id),
+            outcome="indeterminate",
+            status=None,
         )
+        print(json.dumps(reply), file=sys.stderr)
         return 1
     except RolledBackError:
-        print(json.dumps({"error": "rolled_back"}), file=sys.stderr)
+        # Confirmed rollback: the status is the one the request had before the decision.
+        reply = build_rejection(
+            "rolled back",
+            request_id=str(request_id),
+            outcome="rolled_back",
+            status=prior[0] if prior else None,
+        )
+        print(json.dumps(reply), file=sys.stderr)
         return 1
     except Exception:
         print(json.dumps({"error": "decision failed"}), file=sys.stderr)
@@ -80,7 +92,7 @@ def decide() -> int:
 
 
 def _decide_in_transaction(
-    conn: Connection[dict[str, Any]], request_id: UUID, action: str
+    conn: Connection[dict[str, Any]], request_id: UUID, action: str, prior: list[str]
 ) -> tuple[str | None, dict[str, Any] | None]:
     """
     Record the decision inside an open transaction.
@@ -100,6 +112,7 @@ def _decide_in_transaction(
         return f"Request not found: {request_id}", None
 
     request = rows[0]
+    prior.append(request["status"])
 
     # Check status
     status = request["status"]
@@ -107,10 +120,10 @@ def _decide_in_transaction(
         return f"Request already in terminal state: {status}", None
 
     # Check expiry
-    now_rows = execute_query(conn, "SELECT NOW() as now")
+    now_rows = execute_query(conn, "SELECT clock_timestamp() AS now")
     now = now_rows[0]["now"]
 
-    if now > request["expires_at"]:
+    if now >= request["expires_at"]:
         # Update to expired
         execute_command(
             conn,
