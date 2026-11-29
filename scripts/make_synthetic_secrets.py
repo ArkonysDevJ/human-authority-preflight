@@ -9,7 +9,7 @@ from pathlib import Path
 
 ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 RESERVED = "@:/?#%'\"\\ "
-ROLES = ("hap_executor", "hap_agent", "hap_observer")
+ROLES = ("hap_executor", "hap_agent", "hap_observer", "hap_decider")
 DIRECTORIES = {
     "db": ("postgres",),
     "bootstrap": ("postgres", *ROLES),

@@ -10,7 +10,7 @@ This repository implements **E1: Consent Gateway Core (P1)**, the foundational p
 - **Time-bound approvals**: Requests expire after a configurable TTL (default 90 seconds)
 - **Single execution (design goal)**: The approval is consumed in the same database transaction as the effect, under row locks, and a retry of an executed request returns the stored result. Covered by integration tests C-03 and C-04; the concurrent case (C-08) is not yet verified
 - **Approval binding**: An approval row references its request through a composite foreign key over request id, operation and target, so the database refuses an approval for a different target. This is a database constraint, not cryptography. Parameters are not part of the key; the target is derived from them when the request is created
-- **Role-based security**: Separate database roles for executor, agent and observer
+- **Role-based security**: Separate database roles for executor, agent, observer and decider
 - **Invocation history (implemented, not yet verified)**: Creations, reads, executions, replays and rejections write insert-only history rows that are committed with the reply; invocations on unknown requests and invalid inputs go to a separate, capped orphan table. The tests for this are written but have not yet been run in the owner's integration environment
 - **MCP interface**: Standard Model Context Protocol server for agent integration
 
@@ -71,19 +71,22 @@ Each service mounts its own directory. Each file is named exactly like the login
 ```bash
 export HAP_SECRETS_BASE=$HOME/hap-secrets     # any directory outside the repository
 umask 077
-for d in db bootstrap mcp observe tests; do mkdir -p "$HAP_SECRETS_BASE/$d"; done
+for d in db bootstrap mcp decide observe tests; do mkdir -p "$HAP_SECRETS_BASE/$d"; done
 pw() { head -c 24 /dev/urandom | base64 | tr -d '\n'; }
-POSTGRES=$(pw); EXECUTOR=$(pw); AGENT=$(pw); OBSERVER=$(pw)
+POSTGRES=$(pw); EXECUTOR=$(pw); AGENT=$(pw); OBSERVER=$(pw); DECIDER=$(pw)
 printf '%s' "$POSTGRES" > "$HAP_SECRETS_BASE/db/postgres"
 printf '%s' "$POSTGRES" > "$HAP_SECRETS_BASE/bootstrap/postgres"
 printf '%s' "$EXECUTOR" > "$HAP_SECRETS_BASE/bootstrap/hap_executor"
 printf '%s' "$AGENT"    > "$HAP_SECRETS_BASE/bootstrap/hap_agent"
 printf '%s' "$OBSERVER" > "$HAP_SECRETS_BASE/bootstrap/hap_observer"
+printf '%s' "$DECIDER"  > "$HAP_SECRETS_BASE/bootstrap/hap_decider"
 printf '%s' "$EXECUTOR" > "$HAP_SECRETS_BASE/mcp/hap_executor"
+printf '%s' "$DECIDER"  > "$HAP_SECRETS_BASE/decide/hap_decider"
 printf '%s' "$OBSERVER" > "$HAP_SECRETS_BASE/observe/hap_observer"
 printf '%s' "$EXECUTOR" > "$HAP_SECRETS_BASE/tests/hap_executor"
 printf '%s' "$AGENT"    > "$HAP_SECRETS_BASE/tests/hap_agent"
 printf '%s' "$OBSERVER" > "$HAP_SECRETS_BASE/tests/hap_observer"
+printf '%s' "$DECIDER"  > "$HAP_SECRETS_BASE/tests/hap_decider"
 ```
 
 ### 2. Run the main suite
@@ -133,9 +136,9 @@ Each file in `HAP_SECRET_DIR` is named exactly like the login role it belongs to
 | Process | Connects as | Reads |
 | --- | --- | --- |
 | `python -m hap.mcp_server` | `hap_executor` | `hap_executor` |
-| `python -m hap.decide` | `hap_executor` | `hap_executor` |
+| `python -m hap.decide` | `hap_decider` | `hap_decider` |
 | `python -m hap.observe` | `hap_observer` | `hap_observer` |
-| `python -m hap.bootstrap` | `HAP_BOOTSTRAP_USER` | `<HAP_BOOTSTRAP_USER>`, `hap_executor`, `hap_agent`, `hap_observer` |
+| `python -m hap.bootstrap` | `HAP_BOOTSTRAP_USER` | `<HAP_BOOTSTRAP_USER>`, `hap_executor`, `hap_agent`, `hap_observer`, `hap_decider` |
 
 Give each process its own directory containing only its files.
 
@@ -145,7 +148,7 @@ Give each process its own directory containing only its files.
 
 ```bash
 export HAP_DB_HOST=localhost HAP_DB_PORT=5432 HAP_DB_NAME=hap
-export HAP_SECRET_DIR=/path/to/bootstrap-secrets   # postgres, hap_executor, hap_agent, hap_observer
+export HAP_SECRET_DIR=/path/to/bootstrap-secrets   # postgres, hap_executor, hap_agent, hap_observer, hap_decider
 python -m hap.bootstrap
 ```
 
@@ -204,7 +207,7 @@ See `.kiro/specs/e1-consent-core/requirements.md` for detailed criteria descript
 
 The design targets 10 invariants (GF-INV-01 to GF-INV-10). They are design goals, not demonstrated properties: only the criteria named in "Current verification status" above have passing tests, and independent verification has not been performed.
 
-1. **Credential isolation**: Only the executor holds write credentials
+1. **Credential isolation**: the gateway executor is the only ordinary custodian of write credentials on the governed resource during operation; bootstrap and administration of the integration environment are the declared exceptions
 2. **No effect without approval**: Operations require valid human approval
 3. **Approval binding**: Approvals bound to request, operation, target, parameters
 4. **Atomic consumption**: Approval consumed in same transaction as effect
@@ -219,11 +222,15 @@ See `.kiro/steering/invariants.md` for complete invariant descriptions.
 
 ### Database Roles
 
-| Role | Purpose | Permissions |
-|------|---------|-------------|
-| `hap_executor` | Gateway execution engine | Read/write requests, approvals, resource; insert history |
-| `hap_agent` | Agent-reachable identity | Read-only on requests and history |
-| `hap_observer` | Monitoring | Read-only on resource and history |
+| Role | Login | Privileges | Verified by tests |
+|------|-------|------------|-------------------|
+| `hap_executor` | yes | Read and update the resource; read, insert and update requests; read and update (consume) approvals, but no insert; insert history and orphan records | Unit tests check the grant text; integration tests that attempt the forbidden writes are written (`tests/integration/test_custody.py`) and have not yet been run in the owner's environment |
+| `hap_decider` | yes | `EXECUTE` on `hap.decide_request(uuid, boolean)` and `USAGE` on the schema; no privilege on any table | Same: grant text in unit tests; attempts by this role on every table are written, not yet run |
+| `hap_agent` | yes | Read-only on requests and history | A privilege-matrix check exists (E1-P1, `tests/support.py`); write attempts are written, not yet run |
+| `hap_observer` | yes | Read-only on the resource and history | Same as `hap_agent` |
+| `hap_decision_owner` | no | Owns `hap.decide_request`; can read and update requests and insert approvals only through that function | Grant text in unit tests only |
+
+`hap.decide_request` runs with the privileges of `hap_decision_owner`, with a fixed `search_path`. It locks the request, rejects it unless it is pending, rejects it and records `expired` when the database clock is at or past the deadline, and otherwise records an approval bound to the request's id, operation and target. Altering the function owner requires a superuser, so bootstrap is run by the database administrator; that is one of the declared exceptions above.
 
 ## Provenance
 

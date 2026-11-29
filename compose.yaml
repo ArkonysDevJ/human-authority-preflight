@@ -66,6 +66,7 @@ services:
       - ${HAP_SECRETS_BASE}/tests:/run/hap-secrets/tests:ro
       - ${HAP_SECRETS_BASE}/bootstrap:/run/hap-secrets/bootstrap:ro
       - ${HAP_SECRETS_BASE}/mcp:/run/hap-secrets/mcp:ro
+      - ${HAP_SECRETS_BASE}/decide:/run/hap-secrets/decide:ro
       - ${HAP_SECRETS_BASE}/observe:/run/hap-secrets/observe:ro
     depends_on:
       bootstrap:
