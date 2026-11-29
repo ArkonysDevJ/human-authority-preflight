@@ -9,6 +9,7 @@ from uuid import UUID
 from hap.config import Config
 from hap.db import get_connection, transaction
 from hap.errors import (
+    INDETERMINATE_REASON,
     IndeterminateError,
     RolledBackError,
     sanitize_error,
@@ -30,7 +31,12 @@ def _failure(
     reason = sanitize_error(exc, tool)
     if isinstance(exc, IndeterminateError):
         return build_rejection(
-            reason, request_id, operation, params, outcome="indeterminate", status="unknown"
+            INDETERMINATE_REASON,
+            request_id,
+            operation,
+            params,
+            outcome="indeterminate",
+            status="unknown",
         )
     if isinstance(exc, RolledBackError):
         return build_rejection(

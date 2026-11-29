@@ -80,7 +80,7 @@ def sanitize_error(exc: Exception, context: str = "") -> str:
     elif isinstance(exc, RejectedError):
         return str(exc)  # RejectedError messages are already sanitized
     elif isinstance(exc, IndeterminateError):
-        return INDETERMINATE_REASON
+        return "indeterminate"
     elif isinstance(exc, RolledBackError):
         return "rolled back"
     else:
