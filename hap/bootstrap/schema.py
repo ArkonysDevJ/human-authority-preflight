@@ -152,12 +152,25 @@ GRANT_PERMISSIONS = """
 -- hap_executor: full access to requests, approvals, resource; insert on history
 GRANT USAGE ON SCHEMA hap TO hap_executor;
 GRANT SELECT, INSERT, UPDATE ON hap.requests TO hap_executor;
-GRANT SELECT, INSERT, UPDATE ON hap.approvals TO hap_executor;
+-- The executor consumes approvals but cannot create them (E1-P5).
+GRANT SELECT, UPDATE ON hap.approvals TO hap_executor;
+REVOKE INSERT ON hap.approvals FROM hap_executor;
 GRANT SELECT, UPDATE ON hap.resource TO hap_executor;
 GRANT SELECT, INSERT ON hap.invocation_history TO hap_executor;
 GRANT SELECT, INSERT, DELETE ON hap.orphan_invocations TO hap_executor;
 GRANT USAGE ON SEQUENCE hap.invocation_history_history_id_seq TO hap_executor;
 GRANT USAGE ON SEQUENCE hap.orphan_invocations_invocation_id_seq TO hap_executor;
+
+-- hap_decision_owner: owns hap.decide_request; the only identity that creates approvals
+GRANT USAGE ON SCHEMA hap TO hap_decision_owner;
+GRANT SELECT, UPDATE ON hap.requests TO hap_decision_owner;
+GRANT INSERT ON hap.approvals TO hap_decision_owner;
+ALTER FUNCTION hap.decide_request(uuid, boolean) OWNER TO hap_decision_owner;
+REVOKE ALL ON FUNCTION hap.decide_request(uuid, boolean) FROM PUBLIC;
+
+-- hap_decider: may only execute the decision function; no table privilege
+GRANT USAGE ON SCHEMA hap TO hap_decider;
+GRANT EXECUTE ON FUNCTION hap.decide_request(uuid, boolean) TO hap_decider;
 
 -- hap_agent: read-only on requests and history
 GRANT USAGE ON SCHEMA hap TO hap_agent;
@@ -170,6 +183,69 @@ GRANT USAGE ON SCHEMA hap TO hap_observer;
 GRANT SELECT ON hap.resource TO hap_observer;
 GRANT SELECT ON hap.invocation_history TO hap_observer;
 GRANT SELECT ON hap.orphan_invocations TO hap_observer;
+"""
+
+# Decision function (E1-P5, "B minimal"). The only way for hap_decider to act: it has no
+# table privilege. SECURITY DEFINER with a fixed search_path, owned by a non-login role.
+CREATE_DECIDE_FUNCTION = """
+CREATE OR REPLACE FUNCTION hap.decide_request(p_request_id uuid, p_approve boolean)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $fn$
+DECLARE
+    r hap.requests%ROWTYPE;
+    v_decision text;
+    v_reason text;
+BEGIN
+    SELECT * INTO r FROM hap.requests WHERE request_id = p_request_id FOR UPDATE;
+    IF NOT FOUND THEN
+        RETURN jsonb_build_object(
+            'decision', 'rejected', 'reason', 'request not found', 'request', NULL::jsonb);
+    END IF;
+
+    IF r.status NOT IN ('pending', 'approved') THEN
+        v_decision := 'rejected';
+        v_reason := 'not pending';
+    ELSIF clock_timestamp() >= r.expires_at THEN
+        -- Same rule as execution: expired when the database clock reaches the deadline.
+        UPDATE hap.requests
+        SET status = 'expired', outcome = 'expired', updated_at = clock_timestamp()
+        WHERE request_id = r.request_id
+        RETURNING * INTO r;
+        v_decision := 'rejected';
+        v_reason := 'expired';
+    ELSIF r.status <> 'pending' THEN
+        v_decision := 'rejected';
+        v_reason := 'not pending';
+    ELSE
+        INSERT INTO hap.approvals (request_id, operation, target, approved, decided_at, consumed)
+        VALUES (r.request_id, r.operation, r.target, p_approve, clock_timestamp(), FALSE);
+        UPDATE hap.requests
+        SET status = CASE WHEN p_approve THEN 'approved' ELSE 'denied' END,
+            outcome = CASE WHEN p_approve THEN 'approved' ELSE 'denied' END,
+            updated_at = clock_timestamp()
+        WHERE request_id = r.request_id
+        RETURNING * INTO r;
+        v_decision := 'recorded';
+        v_reason := NULL;
+    END IF;
+
+    RETURN jsonb_build_object(
+        'decision', v_decision,
+        'reason', v_reason,
+        'request', jsonb_build_object(
+            'request_id', r.request_id,
+            'operation', r.operation,
+            'params', r.params,
+            'status', r.status,
+            'created_at', r.created_at,
+            'expires_at', r.expires_at,
+            'result', r.result,
+            'outcome', r.outcome));
+END
+$fn$;
 """
 
 # Initial data
@@ -191,12 +267,14 @@ BOOTSTRAP_STATEMENTS = [
     ("CREATE_ENFORCE_ORPHAN_VOLUME_FUNCTION", CREATE_ENFORCE_ORPHAN_VOLUME_FUNCTION),
     ("CREATE_HISTORY_TRIGGERS", CREATE_HISTORY_TRIGGERS),
     ("CREATE_INDEXES", CREATE_INDEXES),
+    ("CREATE_DECIDE_FUNCTION", CREATE_DECIDE_FUNCTION),
     ("GRANT_PERMISSIONS", GRANT_PERMISSIONS),
     ("INSERT_INITIAL_DATA", INSERT_INITIAL_DATA),
 ]
 
 
-LOGIN_ROLES = ("hap_executor", "hap_agent", "hap_observer")
+LOGIN_ROLES = ("hap_executor", "hap_agent", "hap_observer", "hap_decider")
+OWNER_ROLE = "hap_decision_owner"
 
 
 def role_password_guc(role: str) -> str:
@@ -221,12 +299,12 @@ def role_setup_statement(role: str) -> sql.Composed:
     ).format(role=sql.Literal(role), guc=sql.Literal(role_password_guc(role)))
 
 
-OWNER_ROLE = "hap_decision_owner"
-
-# Placeholder until implemented (E1-P5): the SQL of hap.decide_request.
-CREATE_DECIDE_FUNCTION = ""
-
-
 def owner_role_statement() -> sql.Composed:
     """Return the DO block that creates the non-login owner of ``hap.decide_request``."""
-    raise NotImplementedError("owner_role_statement")
+    return sql.SQL(
+        "DO $$ BEGIN "
+        "IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = {role}) THEN "
+        "EXECUTE format('CREATE ROLE %I NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE', {role}); "
+        "END IF; "
+        "END $$"
+    ).format(role=sql.Literal(OWNER_ROLE))

@@ -86,7 +86,7 @@ def test_role_statement_has_no_password_and_no_placeholder() -> None:
 
 def test_guc_names_are_distinct_valid_custom_settings() -> None:
     names = [role_password_guc(r) for r in ROLES]
-    assert len(set(names)) == 3
+    assert len(set(names)) == len(ROLES)
     for name in names:
         assert name.count(".") == 1
 

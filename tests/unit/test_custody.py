@@ -52,8 +52,8 @@ def test_function_locks_checks_status_and_deadline_before_the_approval() -> None
     deadline = text.index("clock_timestamp() >= r.expires_at")
     insert = text.index("INSERT INTO hap.approvals")
     assert lock < status < deadline < insert
-    assert (
-        "NOW()" not in text.split("INSERT INTO hap.approvals")[0].upper().replace("NOW()", "NOW()")
+    assert "NOW()" not in text.split("INSERT INTO hap.approvals")[0].upper().replace(
+        "NOW()", "NOW()"
     )
     assert "'expired'" in text
 
@@ -73,6 +73,10 @@ def test_function_is_in_the_bootstrap_order() -> None:
 # ---- grants ----------------------------------------------------------------------------------
 
 
+def _without_comments(text: str) -> str:
+    return "\n".join(line for line in text.splitlines() if not line.startswith("--"))
+
+
 def grants() -> str:
     return norm(schema.GRANT_PERMISSIONS)
 
@@ -81,7 +85,7 @@ def test_decider_may_only_execute_the_function() -> None:
     text = grants()
     assert f"GRANT EXECUTE ON FUNCTION {FUNCTION} TO hap_decider" in text
     assert f"REVOKE ALL ON FUNCTION {FUNCTION} FROM PUBLIC" in text
-    for statement in schema.GRANT_PERMISSIONS.split(";"):
+    for statement in _without_comments(schema.GRANT_PERMISSIONS).split(";"):
         if "hap_decider" in statement:
             assert "ON FUNCTION" in statement or "ON SCHEMA" in statement, statement
 

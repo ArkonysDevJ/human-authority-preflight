@@ -13,6 +13,7 @@ from psycopg import sql
 from hap.bootstrap.schema import (
     BOOTSTRAP_STATEMENTS,
     LOGIN_ROLES,
+    owner_role_statement,
     role_password_guc,
     role_setup_statement,
 )
@@ -71,6 +72,7 @@ def bootstrap() -> int:
                 cur.execute(
                     "SELECT set_config(%s, %s, true)", (role_password_guc(role), passwords[role])
                 )
+            cur.execute(owner_role_statement())
             for role in LOGIN_ROLES:
                 cur.execute(role_setup_statement(role))
 
