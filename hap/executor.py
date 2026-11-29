@@ -19,7 +19,14 @@ from psycopg.types.json import Jsonb
 from hap.catalog import extract_target
 from hap.config import Config
 from hap.db import execute_command, execute_query
-from hap.models import Outcome, RequestModel, RequestStatus, build_rejection, build_response
+from hap.models import (
+    Outcome,
+    RequestModel,
+    RequestStatus,
+    build_rejection,
+    build_reply,
+    build_response,
+)
 from hap.validation import validate_operation, validate_params
 
 logger = logging.getLogger(__name__)
@@ -69,19 +76,18 @@ def _not_found(conn: Connection[dict[str, Any]], request_id: str) -> dict[str, A
 
 
 def _reply(request: dict[str, Any], outcome: Outcome, reason: str | None = None) -> dict[str, Any]:
-    reply: dict[str, Any] = {
-        "request_id": str(request["request_id"]),
-        "operation": request["operation"],
-        "params": request["params"],
-        "status": request["status"],
-        "created_at": request["created_at"].isoformat(),
-        "expires_at": request["expires_at"].isoformat(),
-        "result": request["result"] if outcome in (Outcome.REPLAYED, Outcome.READ) else None,
-        "outcome": outcome.value,
-    }
-    if reason is not None:
-        reply["reason"] = reason
-    return reply
+    """The public reply for an existing request row."""
+    return build_reply(
+        outcome.value,
+        request_id=str(request["request_id"]),
+        operation=request["operation"],
+        params=request["params"],
+        status=request["status"],
+        created_at=request["created_at"].isoformat(),
+        expires_at=request["expires_at"].isoformat(),
+        result=request["result"] if outcome in (Outcome.REPLAYED, Outcome.READ) else None,
+        reason=reason,
+    )
 
 
 def _reject(
@@ -145,7 +151,7 @@ def create_request(
     except Exception as e:
         logger.warning("Request validation failed (%s)", type(e).__name__)
         record_orphan(conn, str(uuid4()), str(operation))
-        return build_rejection("invalid parameters", operation=str(operation), params=params)
+        return build_rejection("invalid input")
 
     # The request id is generated before the insert so that a caller can reconcile with
     # get_request if the commit result is unknown. Both timestamps come from the database
@@ -317,7 +323,7 @@ def execute_request(conn: Connection[dict[str, Any]], request_id: UUID) -> dict[
     )
 
     if not resource_rows:
-        return _reject(conn, request, "resource not found")
+        return _reject(conn, request, "unavailable")
 
     resource = resource_rows[0]
 
@@ -356,16 +362,16 @@ def execute_request(conn: Connection[dict[str, Any]], request_id: UUID) -> dict[
 
     _record_history(conn, request_id, operation, Outcome.EXECUTED)
 
-    return {
-        "request_id": str(request["request_id"]),
-        "operation": request["operation"],
-        "params": request["params"],
-        "status": RequestStatus.EXECUTED.value,
-        "created_at": request["created_at"].isoformat(),
-        "expires_at": request["expires_at"].isoformat(),
-        "result": result,
-        "outcome": Outcome.EXECUTED.value,
-    }
+    return build_reply(
+        Outcome.EXECUTED.value,
+        request_id=str(request["request_id"]),
+        operation=request["operation"],
+        params=request["params"],
+        status=RequestStatus.EXECUTED.value,
+        created_at=request["created_at"].isoformat(),
+        expires_at=request["expires_at"].isoformat(),
+        result=result,
+    )
 
 
 def _record_expired(conn: Connection[dict[str, Any]], request: dict[str, Any]) -> dict[str, Any]:

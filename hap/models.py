@@ -64,65 +64,22 @@ class ResponseModel:
     outcome: str
 
 
-def build_response(request: RequestModel) -> dict[str, Any]:
-    """
-    Build standard response object from request model.
+# Closed list of reasons (E1-P6, DN-38). No other text reaches the agent.
+REASONS: tuple[str, ...] = (
+    "not approved",
+    "denied",
+    "expired",
+    "failed",
+    "request not found",
+    "invalid request id",
+    "invalid input",
+    "rolled back",
+    "rolled back; invocation not recorded",
+    "indeterminate: read the request with get_request",
+    "unavailable",
+)
 
-    Args:
-        request: Internal request model
-
-    Returns:
-        Dictionary matching the standard response shape (§4.3)
-    """
-    return {
-        "request_id": str(request.request_id),
-        "operation": request.operation,
-        "params": request.params,
-        "status": request.status.value,
-        "created_at": request.created_at.isoformat(),
-        "expires_at": request.expires_at.isoformat(),
-        "result": request.result,
-        "outcome": request.outcome.value,
-    }
-
-
-def build_rejection(
-    reason: str,
-    request_id: str | None = None,
-    operation: str = "",
-    params: dict[str, Any] | None = None,
-    outcome: str = "rejected",
-    status: str | None = "rejected",
-) -> dict[str, Any]:
-    """
-    Build rejection response.
-
-    Args:
-        reason: Generic rejection reason (no internal details)
-        request_id: Optional request ID
-        operation: Operation name (if known)
-        params: Parameters (if known)
-        outcome: Outcome value (``rejected``, ``rolled_back`` or ``indeterminate``)
-        status: Status shown; ``None`` when no claim about the status may be made
-
-    Returns:
-        Rejection response dictionary
-    """
-    return {
-        "request_id": request_id,
-        "operation": operation,
-        "params": params or {},
-        "status": status,
-        "created_at": "",
-        "expires_at": "",
-        "result": None,
-        "outcome": outcome,
-        "reason": reason,
-    }
-
-
-# Placeholders until implemented (E1-P6).
-REASONS: tuple[str, ...] = ()
+_STATUS_VALUES = frozenset(status.value for status in RequestStatus)
 
 
 def build_reply(
@@ -137,5 +94,77 @@ def build_reply(
     result: dict[str, Any] | None = None,
     reason: str | None = None,
 ) -> dict[str, Any]:
-    """Build the nine-field public reply."""
-    raise NotImplementedError("build_reply")
+    """
+    Build the one public reply: exactly nine fields.
+
+    A field that does not apply is ``None``. Never an empty string, never invented, never
+    omitted. ``status`` is a request status or ``None``; ``reason`` is ``None`` or one of
+    ``REASONS``.
+
+    Raises:
+        ValueError: If a value is outside the contract (a bug in the caller)
+    """
+    if status is not None and status not in _STATUS_VALUES:
+        raise ValueError("status is not a request status")
+    if reason is not None and reason not in REASONS:
+        raise ValueError("reason is not in the closed list")
+    for name, value in (
+        ("request_id", request_id),
+        ("operation", operation),
+        ("created_at", created_at),
+        ("expires_at", expires_at),
+        ("outcome", outcome),
+    ):
+        if value is not None and value == "":
+            raise ValueError(f"{name} is an empty string")
+    return {
+        "request_id": request_id,
+        "operation": operation,
+        "params": params,
+        "status": status,
+        "created_at": created_at,
+        "expires_at": expires_at,
+        "result": result,
+        "outcome": outcome,
+        "reason": reason,
+    }
+
+
+def build_response(request: RequestModel) -> dict[str, Any]:
+    """
+    Build the public reply for a request model (a success: ``reason`` is ``None``).
+
+    Args:
+        request: Internal request model
+    """
+    return build_reply(
+        request.outcome.value,
+        request_id=str(request.request_id),
+        operation=request.operation,
+        params=request.params,
+        status=request.status.value,
+        created_at=request.created_at.isoformat(),
+        expires_at=request.expires_at.isoformat(),
+        result=request.result,
+    )
+
+
+def build_rejection(
+    reason: str,
+    request_id: str | None = None,
+    outcome: str = "rejected",
+    status: str | None = None,
+) -> dict[str, Any]:
+    """
+    Build the reply for an operation that concerns no existing request, or one whose
+    request state is not known to the caller.
+
+    Only ``request_id`` can be echoed, and only when it is a well-formed identifier.
+
+    Args:
+        reason: One of ``REASONS``
+        request_id: Identifier to report, or ``None``
+        outcome: ``rejected``, ``rolled_back`` or ``indeterminate``
+        status: A request status, or ``None`` when no claim may be made
+    """
+    return build_reply(outcome, request_id=request_id, status=status, reason=reason)
