@@ -110,7 +110,7 @@ def _run_mcp() -> int:
 
 PROCESSES = [
     ("observe", _run_observe, "hap_observer", "hap_executor"),
-    ("decide", _run_decide, "hap_executor", "hap_observer"),
+    ("decide", _run_decide, "hap_decider", "hap_observer"),
     ("mcp_server", _run_mcp, "hap_executor", "hap_observer"),
 ]
 

@@ -44,7 +44,7 @@ def decide(action: str, request_id: str) -> dict[str, Any]:
     """Run the decision CLI as its own process and return its parsed output."""
     import json
 
-    done = run_module("hap.decide", BASE / "mcp", HOST, PORT, NAME, args=[action, request_id])
+    done = run_module("hap.decide", BASE / "decide", HOST, PORT, NAME, args=[action, request_id])
     assert done.returncode == 0, done.stderr
     parsed = json.loads(done.stdout)
     assert isinstance(parsed, dict)

@@ -234,11 +234,12 @@ def test_connection_lost_during_commit_is_indeterminate(tmp_path: Path) -> None:
     assert reply["status"] is None
 
 
-def test_creation_rollback_stays_a_rejection_without_status(tmp_path: Path) -> None:
+def test_creation_rollback_is_rolled_back_without_status_or_id(tmp_path: Path) -> None:
     conn = FakeConn("pending")
     conn.fail_on = [("INSERT INTO hap.requests", LOST)]
     with patch("psycopg.connect", side_effect=[conn]):
         reply = handle_request_operation(make_config(tmp_path), "increment", {"counter": "A"})
-    assert reply["outcome"] == "rejected"
+    assert reply["outcome"] == "rolled_back"
+    assert reply["request_id"] is None
     assert reply["status"] is None
     assert not conn.positions("commit")

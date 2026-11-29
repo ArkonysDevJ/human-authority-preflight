@@ -121,7 +121,7 @@ async def call_tool(session: ClientSession, name: str, arguments: dict[str, Any]
 EXPECTED_PRIVILEGES: dict[str, dict[str, set[str]]] = {
     "hap_executor": {
         "requests": {"SELECT", "INSERT", "UPDATE"},
-        "approvals": {"SELECT", "INSERT", "UPDATE"},
+        "approvals": {"SELECT", "UPDATE"},
         "resource": {"SELECT", "UPDATE"},
         "invocation_history": {"SELECT", "INSERT"},
         "orphan_invocations": {"SELECT", "INSERT", "DELETE"},
@@ -132,6 +132,13 @@ EXPECTED_PRIVILEGES: dict[str, dict[str, set[str]]] = {
         "resource": set(),
         "invocation_history": {"SELECT"},
         "orphan_invocations": {"SELECT"},
+    },
+    "hap_decider": {
+        "requests": set(),
+        "approvals": set(),
+        "resource": set(),
+        "invocation_history": set(),
+        "orphan_invocations": set(),
     },
     "hap_observer": {
         "requests": set(),

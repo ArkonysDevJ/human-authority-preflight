@@ -14,12 +14,13 @@ from hap.bootstrap.main import bootstrap
 from hap.bootstrap.schema import BOOTSTRAP_STATEMENTS, role_password_guc, role_setup_statement
 from tests.unit.helpers import NASTY, base_env, write_secrets
 
-ROLES = ["hap_executor", "hap_agent", "hap_observer"]
+ROLES = ["hap_executor", "hap_agent", "hap_observer", "hap_decider"]
 PASSWORDS = {
     "postgres": "adm" + NASTY,
     "hap_executor": "exe" + NASTY,
     "hap_agent": "age" + NASTY,
     "hap_observer": "obs" + NASTY,
+    "hap_decider": "dec" + NASTY,
 }
 
 

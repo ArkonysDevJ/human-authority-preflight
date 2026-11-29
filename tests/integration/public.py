@@ -77,7 +77,7 @@ async def wait_for_lock_wait(conn: psycopg.Connection[Any], timeout: float = 30.
 
 
 def decide_raw(action: str, request_id: str) -> subprocess.CompletedProcess[str]:
-    return run_module("hap.decide", BASE / "mcp", HOST, PORT, NAME, args=[action, request_id])
+    return run_module("hap.decide", BASE / "decide", HOST, PORT, NAME, args=[action, request_id])
 
 
 def decide(action: str, request_id: str) -> None:

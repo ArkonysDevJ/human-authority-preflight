@@ -47,6 +47,26 @@ def request_row(status: str) -> dict[str, Any]:
     }
 
 
+def decision_doc(
+    status: str = "approved", decision: str = "recorded", reason: str | None = None
+) -> dict[str, Any]:
+    """The document returned by hap.decide_request."""
+    return {
+        "decision": decision,
+        "reason": reason,
+        "request": {
+            "request_id": str(RID),
+            "operation": "increment",
+            "params": {"counter": "A"},
+            "status": status,
+            "created_at": NOW.isoformat(),
+            "expires_at": (NOW + timedelta(seconds=90)).isoformat(),
+            "result": None,
+            "outcome": status,
+        },
+    }
+
+
 class FakeCursor:
     def __init__(self, conn: "FakeConn") -> None:
         self.conn = conn
@@ -79,6 +99,7 @@ class FakeConn:
         self.status = status
         self.commit_error = commit_error
         self.on_commit: Callable[[], None] | None = None
+        self.decision: dict[str, Any] = decision_doc()
         self.exists = True
         self.approval = True
         self.fail_on: list[tuple[str, Exception]] = []
@@ -101,6 +122,8 @@ class FakeConn:
 
     def rows_for(self, query: str) -> list[dict[str, Any]]:
         q = " ".join(query.split())
+        if "hap.decide_request" in q:
+            return [{"decision": self.decision}]
         if "INSERT INTO hap.requests" in q:
             return [{"created_at": NOW, "expires_at": self.expires_at}]
         if "SELECT NOW()" in q or "SELECT clock_timestamp()" in q:
@@ -248,8 +271,8 @@ def test_commit_rejected_by_database_is_rolled_back(tmp_path: Path, case: str) -
         reply = call(make_config(tmp_path))
     assert conn.positions("commit")
     assert conn.positions("rollback")
-    # A confirmed rollback of creation leaves no request: it is reported as a rejection.
-    assert reply["outcome"] == ("rejected" if case == "create" else "rolled_back")
+    # DN-32: a confirmed rollback of creation is rolled_back, with no request id.
+    assert reply["outcome"] == "rolled_back"
     # DN-18: execute reports the prior status; creation and reads make no claim.
     assert reply["status"] == ("approved" if case == "execute" else None)
     assert reply["result"] is None
@@ -262,8 +285,8 @@ def test_error_before_commit_rolls_back_and_never_commits(tmp_path: Path, case: 
     conn.rows_for = lambda q: (_ for _ in ()).throw(psycopg.OperationalError("down"))  # type: ignore[method-assign]
     with patch("psycopg.connect", side_effect=[conn, FakeConn(status)]):
         reply = call(make_config(tmp_path))
-    # E1-P4: a confirmed rollback before commit is rolled_back; creation keeps DN-18 (rejected).
-    assert reply["outcome"] == ("rejected" if case == "create" else "rolled_back")
+    # A confirmed rollback before commit is rolled_back, creation included (DN-32).
+    assert reply["outcome"] == "rolled_back"
     assert not conn.positions("commit")
     assert conn.positions("rollback")
 
@@ -279,7 +302,7 @@ def run_decide(conn: FakeConn, action: str = "approve") -> int:
 
 @pytest.fixture
 def decide_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    write_secrets(tmp_path, {"hap_executor": "pw"})
+    write_secrets(tmp_path, {"hap_decider": "pw"})
     for key, value in {
         "HAP_DB_HOST": "h",
         "HAP_DB_PORT": "5432",

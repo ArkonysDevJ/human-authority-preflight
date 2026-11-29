@@ -4,13 +4,10 @@ They approximate the behavior with a fake connection that records statements in 
 they cannot prove timing. The Núcleo's integration tests do that.
 """
 
-import json
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
-
-import pytest
 
 from hap.executor import create_request, execute_request
 from hap.mcp_server.tools import handle_execute_request, handle_get_request
@@ -18,9 +15,7 @@ from tests.unit.test_persistence import (
     NOW,
     RID,
     FakeConn,
-    decide_env,  # noqa: F401  (pytest fixture)
     make_config,
-    run_decide,
 )
 
 
@@ -92,28 +87,3 @@ def test_get_request_expires_at_the_boundary(tmp_path: Path) -> None:
     updates = [e for e in conn.events if e[0] == "execute" and "UPDATE hap.requests" in e[1]]
     assert updates and "expired" in updates[0][2]
     assert reply["outcome"] == "read"
-
-
-def test_decision_exactly_at_the_deadline_is_rejected(
-    decide_env: None, capsys: pytest.CaptureFixture[str]  # noqa: F811
-) -> None:
-    conn = FakeConn("pending")
-    conn.clock_now = conn.expires_at
-    code = run_decide(conn)
-    captured = capsys.readouterr()
-    assert code != 0
-    assert "expired" in captured.err
-    assert captured.out == ""
-    assert not any("INSERT INTO hap.approvals" in t for _, t in conn.statements())
-    assert any("clock_timestamp()" in t for _, t in conn.statements())
-    assert len(conn.positions("commit")) == 1
-
-
-def test_decision_before_the_deadline_is_recorded(
-    decide_env: None, capsys: pytest.CaptureFixture[str]  # noqa: F811
-) -> None:
-    conn = FakeConn("pending")
-    conn.clock_now = conn.expires_at - timedelta(microseconds=1)
-    assert run_decide(conn) == 0
-    assert any("INSERT INTO hap.approvals" in t for _, t in conn.statements())
-    assert json.loads(capsys.readouterr().out)["request_id"] == str(RID)

@@ -88,10 +88,10 @@ def test_creation_indeterminate_returns_the_generated_request_id(tmp_path: Path)
     assert reply["request_id"] in insert[2]
 
 
-def test_creation_rollback_is_a_plain_rejection(tmp_path: Path) -> None:
+def test_creation_rollback_is_rolled_back_without_request_id(tmp_path: Path) -> None:
     reply = run(tmp_path, FakeConn("pending", ROLLED), create)
     assert reply["status"] is None
-    assert reply["outcome"] == "rejected"
+    assert reply["outcome"] == "rolled_back"
     assert reply["request_id"] is None
     assert reply["reason"]
     assert "SQLSTATE" not in json.dumps(reply)

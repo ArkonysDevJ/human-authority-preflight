@@ -219,3 +219,14 @@ def role_setup_statement(role: str) -> sql.Composed:
         "END IF; "
         "END $$"
     ).format(role=sql.Literal(role), guc=sql.Literal(role_password_guc(role)))
+
+
+OWNER_ROLE = "hap_decision_owner"
+
+# Placeholder until implemented (E1-P5): the SQL of hap.decide_request.
+CREATE_DECIDE_FUNCTION = ""
+
+
+def owner_role_statement() -> sql.Composed:
+    """Return the DO block that creates the non-login owner of ``hap.decide_request``."""
+    raise NotImplementedError("owner_role_statement")
