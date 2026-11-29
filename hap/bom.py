@@ -4,6 +4,8 @@ BOM (Byte Order Mark) handling for MCP stdio protocol.
 Windows PowerShell 5.1 compatibility (§4.1, C-18).
 """
 
+from typing import Any
+
 UTF8_BOM = b"\xef\xbb\xbf"
 
 
@@ -40,3 +42,8 @@ def strip_bom(data: bytes) -> bytes:
         raise ValueError("Invalid leading bytes")
 
     return data
+
+
+def checked_text_stream(binary: Any) -> Any:
+    """Return a UTF-8 text stream over ``binary`` after checking its leading bytes."""
+    raise NotImplementedError("checked_text_stream")

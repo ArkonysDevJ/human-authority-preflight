@@ -119,3 +119,23 @@ def build_rejection(
         "outcome": outcome,
         "reason": reason,
     }
+
+
+# Placeholders until implemented (E1-P6).
+REASONS: tuple[str, ...] = ()
+
+
+def build_reply(
+    outcome: str,
+    *,
+    request_id: str | None = None,
+    operation: str | None = None,
+    params: dict[str, Any] | None = None,
+    status: str | None = None,
+    created_at: str | None = None,
+    expires_at: str | None = None,
+    result: dict[str, Any] | None = None,
+    reason: str | None = None,
+) -> dict[str, Any]:
+    """Build the nine-field public reply."""
+    raise NotImplementedError("build_reply")

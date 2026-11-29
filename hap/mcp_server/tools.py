@@ -236,3 +236,12 @@ def handle_execute_request(config: Config, request_id: str) -> dict[str, Any]:
         isolation_level="SERIALIZABLE",
         request_id=request_id,
     )
+
+
+# Placeholders until implemented (E1-P6).
+TOOL_SCHEMAS: dict[str, dict[str, Any]] = {}
+
+
+def handle_tool_call(config: Config, name: str, arguments: Any) -> dict[str, Any]:
+    """Validate the whole argument object, then dispatch to the tool handler."""
+    raise NotImplementedError("handle_tool_call")

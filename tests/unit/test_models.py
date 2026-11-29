@@ -5,6 +5,8 @@ Unit tests for data models, status transitions and response shapes.
 from datetime import UTC, datetime
 from uuid import uuid4
 
+import pytest
+
 from hap.models import (
     Outcome,
     RequestModel,
@@ -189,30 +191,68 @@ def test_response_shape_with_null_result() -> None:
     assert response["result"] is None
 
 
-def test_rejection_response_shape() -> None:
-    """Test rejection response has correct shape."""
-    rejection = build_rejection(
-        reason="invalid operation",
-        request_id="test-id",
-        operation="unknown",
-        params={"key": "value"},
-    )
-
-    assert rejection["request_id"] == "test-id"
-    assert rejection["operation"] == "unknown"
-    assert rejection["params"] == {"key": "value"}
-    assert rejection["status"] == "rejected"
-    assert rejection["outcome"] == "rejected"
-    assert rejection["reason"] == "invalid operation"
-
-
-def test_rejection_response_minimal() -> None:
-    """Test rejection response with minimal fields."""
+def test_rejection_has_nine_fields_with_null_for_what_does_not_apply() -> None:
+    """A rejection carries nothing invented: no status, no dates, no echoed input."""
     rejection = build_rejection(reason="request not found")
 
+    assert set(rejection) == {
+        "request_id",
+        "operation",
+        "params",
+        "status",
+        "created_at",
+        "expires_at",
+        "result",
+        "outcome",
+        "reason",
+    }
     assert rejection["request_id"] is None
-    assert rejection["operation"] == ""
-    assert rejection["params"] == {}
-    assert rejection["status"] == "rejected"
+    assert rejection["operation"] is None
+    assert rejection["params"] is None
+    assert rejection["status"] is None
+    assert rejection["created_at"] is None
+    assert rejection["expires_at"] is None
+    assert rejection["result"] is None
     assert rejection["outcome"] == "rejected"
     assert rejection["reason"] == "request not found"
+
+
+def test_rejection_echoes_only_the_request_id() -> None:
+    rejection = build_rejection(reason="request not found", request_id="abc")
+    assert rejection["request_id"] == "abc"
+    assert rejection["operation"] is None
+
+
+def test_rejection_is_never_a_status() -> None:
+    for reason in ("invalid input", "unavailable", "request not found"):
+        assert build_rejection(reason=reason)["status"] is None
+
+
+def test_response_has_a_null_reason() -> None:
+    request = RequestModel(
+        request_id=uuid4(),
+        operation="increment",
+        params={"counter": "A"},
+        target="A",
+        status=RequestStatus.PENDING,
+        created_at=datetime.now(UTC),
+        expires_at=datetime.now(UTC),
+        result=None,
+        outcome=Outcome.CREATED,
+    )
+    response = build_response(request)
+    assert set(response) >= {"reason"}
+    assert response["reason"] is None
+
+
+def test_build_reply_refuses_values_outside_the_contract() -> None:
+    from hap.models import build_reply
+
+    with pytest.raises(ValueError):
+        build_reply("rejected", reason="some free text")
+    with pytest.raises(ValueError):
+        build_reply("rejected", status="rejected")
+    with pytest.raises(ValueError):
+        build_reply("rejected", created_at="")
+    reply = build_reply("created", status="pending", request_id="x")
+    assert reply["reason"] is None and reply["result"] is None

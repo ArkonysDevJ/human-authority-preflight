@@ -20,6 +20,7 @@ from hap.mcp_server.tools import (
     handle_execute_request,
     handle_get_request,
     handle_request_operation,
+    handle_tool_call,  # noqa: F401  (used from E1-P6)
 )
 
 logger = logging.getLogger(__name__)
