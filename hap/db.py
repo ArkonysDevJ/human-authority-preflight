@@ -14,7 +14,7 @@ from psycopg import Connection
 from psycopg.rows import dict_row
 
 from hap.config import Config, load_password
-from hap.errors import DatabaseError
+from hap.errors import DatabaseError, IndeterminateError, RolledBackError
 
 logger = logging.getLogger(__name__)
 
@@ -71,33 +71,78 @@ def get_connection(
         conn.close()
 
 
+_ISOLATION_LEVELS = {
+    "READ COMMITTED": psycopg.IsolationLevel.READ_COMMITTED,
+    "REPEATABLE READ": psycopg.IsolationLevel.REPEATABLE_READ,
+    "SERIALIZABLE": psycopg.IsolationLevel.SERIALIZABLE,
+}
+
+
+def _rollback(conn: Connection[dict[str, Any]]) -> None:
+    """Roll back, ignoring failures on a connection that is already unusable."""
+    try:
+        if not conn.closed and not conn.broken:
+            conn.rollback()
+    except psycopg.Error:
+        logger.error("Rollback failed")
+
+
 @contextmanager
 def transaction(
     conn: Connection[dict[str, Any]], isolation_level: str = "READ COMMITTED"
 ) -> Generator[Connection[dict[str, Any]], None, None]:
     """
-    Context manager for database transactions.
+    Own one outer transaction: set isolation, run the block, commit explicitly.
+
+    The isolation level is set on the connection before the transaction begins, so no
+    ``SET TRANSACTION`` statement opens an implicit transaction. The commit happens when
+    the block exits normally. Callers must build their reply after this context exits.
 
     Args:
-        conn: Database connection
+        conn: Database connection, with no transaction in progress
         isolation_level: SQL isolation level (default: READ COMMITTED)
 
     Yields:
-        Connection within transaction
+        The same connection, inside the transaction
 
     Raises:
-        DatabaseError: If transaction fails
+        DatabaseError: If the transaction cannot start or a statement fails
+        RolledBackError: If the database reported an error at commit (rolled back)
+        IndeterminateError: If the result of the commit is unknown
     """
     try:
-        # Set isolation level and begin transaction
-        with conn.cursor() as cur:
-            cur.execute(f"SET TRANSACTION ISOLATION LEVEL {isolation_level}")
-        with conn.transaction():
-            yield conn
-    except psycopg.Error as e:
-        logger.error(f"Transaction failed: {e}")
-        raise DatabaseError("Transaction failed") from e
+        level = _ISOLATION_LEVELS[isolation_level]
+    except KeyError:
+        raise DatabaseError("Unsupported isolation level") from None
 
+    if conn.info.transaction_status != psycopg.pq.TransactionStatus.IDLE:
+        raise DatabaseError("Transaction already in progress")
+
+    try:
+        conn.isolation_level = level
+    except psycopg.Error:
+        raise DatabaseError("Transaction failed") from None
+
+    try:
+        yield conn
+    except psycopg.Error as e:
+        _rollback(conn)
+        logger.error("Transaction failed (%s)", type(e).__name__)
+        raise DatabaseError("Transaction failed") from None
+    except BaseException:
+        _rollback(conn)
+        raise
+
+    try:
+        conn.commit()
+    except psycopg.Error as e:
+        if conn.closed or conn.broken or e.sqlstate is None:
+            # The server may or may not have committed: do not claim either.
+            logger.error("Commit result unknown (%s)", type(e).__name__)
+            raise IndeterminateError("Commit result unknown") from None
+        _rollback(conn)
+        logger.error("Commit rejected, rolled back (%s)", e.sqlstate)
+        raise RolledBackError("Transaction rolled back at commit") from None
 
 def execute_query(
     conn: Connection[dict[str, Any]], query: str, params: tuple[Any, ...] | None = None

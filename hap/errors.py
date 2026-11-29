@@ -10,6 +10,9 @@ import logging
 logger = logging.getLogger(__name__)
 
 
+INDETERMINATE_REASON = "indeterminate: read the request with get_request"
+
+
 class HAPError(Exception):
     """Base exception for HAP errors."""
 
@@ -46,6 +49,12 @@ class IndeterminateError(HAPError):
     pass
 
 
+class RolledBackError(HAPError):
+    """The database reported an error at commit and the transaction was rolled back."""
+
+    pass
+
+
 def sanitize_error(exc: Exception, context: str = "") -> str:
     """
     Sanitize error for agent consumption.
@@ -71,7 +80,9 @@ def sanitize_error(exc: Exception, context: str = "") -> str:
     elif isinstance(exc, RejectedError):
         return str(exc)  # RejectedError messages are already sanitized
     elif isinstance(exc, IndeterminateError):
-        return "indeterminate"
+        return INDETERMINATE_REASON
+    elif isinstance(exc, RolledBackError):
+        return "rolled back"
     else:
         # Generic error for everything else
         return "operation failed"

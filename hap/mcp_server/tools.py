@@ -8,11 +8,35 @@ from uuid import UUID
 
 from hap.config import Config
 from hap.db import get_connection, transaction
-from hap.errors import NotFoundError, RejectedError, sanitize_error
+from hap.errors import (
+    IndeterminateError,
+    RolledBackError,
+    sanitize_error,
+)
 from hap.executor import create_request, execute_request, get_request
 from hap.models import build_rejection
 
 logger = logging.getLogger(__name__)
+
+
+def _failure(
+    exc: Exception,
+    tool: str,
+    request_id: str | None = None,
+    operation: str = "",
+    params: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build the reply for a failed operation without claiming a status when unsure."""
+    reason = sanitize_error(exc, tool)
+    if isinstance(exc, IndeterminateError):
+        return build_rejection(
+            reason, request_id, operation, params, outcome="indeterminate", status="unknown"
+        )
+    if isinstance(exc, RolledBackError):
+        return build_rejection(
+            reason, request_id, operation, params, outcome="rolled_back", status="unknown"
+        )
+    return build_rejection(reason, request_id, operation, params)
 
 
 # Tool input schemas (all declare additionalProperties: false per §4.2)
@@ -64,14 +88,12 @@ def handle_request_operation(
     try:
         with get_connection(config, "hap_executor") as conn:
             with transaction(conn):
-                return create_request(conn, config, operation, params)
+                response = create_request(conn, config, operation, params)
+        # The transaction has committed: only now is the reply produced.
+        return response
 
-    except RejectedError as e:
-        reason = sanitize_error(e, "request_operation")
-        return build_rejection(reason, operation=operation, params=params)
     except Exception as e:
-        reason = sanitize_error(e, "request_operation")
-        return build_rejection(reason, operation=operation, params=params)
+        return _failure(e, "request_operation", operation=operation, params=params)
 
 
 def handle_get_request(config: Config, request_id: str) -> dict[str, Any]:
@@ -95,14 +117,11 @@ def handle_get_request(config: Config, request_id: str) -> dict[str, Any]:
     try:
         with get_connection(config, "hap_executor") as conn:
             with transaction(conn):
-                return get_request(conn, request_uuid, check_expiry=True)
+                response = get_request(conn, request_uuid, check_expiry=True)
+        return response
 
-    except NotFoundError as e:
-        reason = sanitize_error(e, "get_request")
-        return build_rejection(reason, request_id=request_id)
     except Exception as e:
-        reason = sanitize_error(e, "get_request")
-        return build_rejection(reason, request_id=request_id)
+        return _failure(e, "get_request", request_id=request_id)
 
 
 def handle_execute_request(config: Config, request_id: str) -> dict[str, Any]:
@@ -127,14 +146,8 @@ def handle_execute_request(config: Config, request_id: str) -> dict[str, Any]:
         with get_connection(config, "hap_executor") as conn:
             # Use SERIALIZABLE isolation for execution
             with transaction(conn, isolation_level="SERIALIZABLE"):
-                return execute_request(conn, request_uuid)
+                response = execute_request(conn, request_uuid)
+        return response
 
-    except NotFoundError as e:
-        reason = sanitize_error(e, "execute_request")
-        return build_rejection(reason, request_id=request_id)
-    except RejectedError as e:
-        reason = sanitize_error(e, "execute_request")
-        return build_rejection(reason, request_id=request_id)
     except Exception as e:
-        reason = sanitize_error(e, "execute_request")
-        return build_rejection(reason, request_id=request_id)
+        return _failure(e, "execute_request", request_id=request_id)
