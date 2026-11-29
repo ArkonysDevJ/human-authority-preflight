@@ -75,6 +75,8 @@ class FakeConn:
         self.status = status
         self.commit_error = commit_error
         self.on_commit: Callable[[], None] | None = None
+        self.clock_now: datetime = NOW
+        self.expires_at: datetime = NOW + timedelta(seconds=90)
         self.info = SimpleNamespace(transaction_status=pq.TransactionStatus.IDLE)
         self.closed = False
         self.broken = False
@@ -91,10 +93,14 @@ class FakeConn:
 
     def rows_for(self, query: str) -> list[dict[str, Any]]:
         q = " ".join(query.split())
-        if "SELECT NOW()" in q:
-            return [{"now": NOW}]
+        if "INSERT INTO hap.requests" in q:
+            return [{"created_at": NOW, "expires_at": self.expires_at}]
+        if "SELECT NOW()" in q or "SELECT clock_timestamp()" in q:
+            return [{"now": self.clock_now}]
         if q.startswith("SELECT * FROM hap.requests"):
-            return [request_row(self.status)]
+            row = request_row(self.status)
+            row["expires_at"] = self.expires_at
+            return [row]
         if "FROM hap.approvals" in q:
             return [{"approval_id": RID, "approved": True}]
         if "FROM hap.resource" in q:

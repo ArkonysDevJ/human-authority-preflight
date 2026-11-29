@@ -81,7 +81,11 @@ async def list_mcp_tools(secret_dir: Path, host: str, port: str, dbname: str) ->
 
 @asynccontextmanager
 async def mcp_session(
-    secret_dir: Path, host: str, port: str, dbname: str
+    secret_dir: Path,
+    host: str,
+    port: str,
+    dbname: str,
+    extra_env: dict[str, str] | None = None,
 ) -> AsyncIterator[ClientSession]:
     """Start ``python -m hap.mcp_server`` over stdio and yield an initialized client.
 
@@ -96,6 +100,7 @@ async def mcp_session(
             "HAP_DB_PORT": port,
             "HAP_DB_NAME": dbname,
             "HAP_SECRET_DIR": str(secret_dir),
+            **(extra_env or {}),
         },
     )
     async with stdio_client(params) as (read, write):
