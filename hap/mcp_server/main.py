@@ -12,7 +12,7 @@ from mcp import types
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
 
-from hap.config import load_config
+from hap.config import load_config, load_startup_config
 from hap.mcp_server.tools import (
     EXECUTE_REQUEST_SCHEMA,
     GET_REQUEST_SCHEMA,
@@ -108,6 +108,12 @@ def main() -> int:
         format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
         stream=sys.stderr,
     )
+
+    try:
+        load_startup_config("hap_executor")
+    except ValueError as e:
+        print(f"Configuration error: {e}", file=sys.stderr)
+        return 1
 
     # Note: BOM handling would need to be implemented at the transport layer
     # For now, we rely on the MCP SDK's stdio handling

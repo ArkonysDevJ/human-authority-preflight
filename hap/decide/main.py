@@ -6,7 +6,7 @@ import json
 import sys
 from uuid import UUID
 
-from hap.config import load_config
+from hap.config import load_startup_config
 from hap.db import execute_command, execute_query, get_connection, transaction
 from hap.models import Outcome, RequestStatus
 
@@ -41,7 +41,7 @@ def decide() -> int:
         return 1
 
     try:
-        config = load_config()
+        config = load_startup_config("hap_executor")
     except ValueError as e:
         print(json.dumps({"error": str(e)}), file=sys.stderr)
         return 1

@@ -74,7 +74,8 @@ def bootstrap() -> int:
             for role in LOGIN_ROLES:
                 cur.execute(role_setup_statement(role))
 
-            for (name, _), statement in zip(BOOTSTRAP_STATEMENTS, all_schema_statements(), strict=False):
+            names = [name for name, _ in BOOTSTRAP_STATEMENTS]
+            for name, statement in zip(names, all_schema_statements(), strict=True):
                 logger.info("Executing %s...", name)
                 cur.execute(statement)
 

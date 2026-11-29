@@ -7,7 +7,7 @@ import sys
 import time
 from datetime import UTC, datetime
 
-from hap.config import load_config
+from hap.config import load_startup_config
 from hap.db import execute_query, get_connection
 
 
@@ -22,7 +22,7 @@ def observe() -> int:
     watch_mode = "--watch" in sys.argv
 
     try:
-        config = load_config()
+        config = load_startup_config("hap_observer")
     except ValueError as e:
         print(json.dumps({"error": str(e)}), file=sys.stderr)
         return 1
