@@ -33,6 +33,7 @@ dev = [
     "ruff==0.7.4",
     "mypy==1.13.0",
     "types-jsonschema==4.23.0.20240813",
+    "PyYAML==6.0.2",
 ]
 
 [tool.setuptools.packages.find]
