@@ -83,8 +83,16 @@ def _failure(
         )
     if isinstance(exc, RolledBackError):
         if tool == "request_operation":
-            # No request exists after a confirmed rollback of creation (DN-18).
-            return build_rejection("operation rolled back", None, operation, params, status=None)
+            # DN-32: no request exists after a confirmed rollback of creation, so there is
+            # no request_id and no status; the outcome is rolled_back, not rejected.
+            return build_rejection(
+                "operation rolled back",
+                None,
+                operation,
+                params,
+                outcome="rolled_back",
+                status=None,
+            )
         recorded, current = _follow_up(config, request_id)
         status: str | None = None
         if tool == "execute_request":
