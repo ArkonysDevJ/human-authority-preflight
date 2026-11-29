@@ -1,10 +1,13 @@
 """Unit tests for secret files and per-process role selection (H01)."""
 
 import asyncio
+import io
+import json
 import os
 import sys
 from collections.abc import Coroutine
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -104,8 +107,9 @@ def _run_mcp() -> int:
     def fake_run(coro: Coroutine[Any, Any, None]) -> None:
         coro.close()
 
-    with patch.object(asyncio, "run", fake_run):
-        return main()
+    with patch.object(sys, "stdin", SimpleNamespace(buffer=io.BytesIO(b""))):
+        with patch.object(asyncio, "run", fake_run):
+            return main()
 
 
 PROCESSES = [
@@ -130,7 +134,11 @@ def test_process_without_own_file_exits_nonzero(
             code = runner()
     captured = capsys.readouterr()
     assert code != 0
-    assert own in captured.err
+    if name == "decide":
+        # E1-P6 (DN-38): hap.decide prints the closed public shape, not the diagnostic.
+        assert json.loads(captured.err)["reason"] == "unavailable"
+    else:
+        assert own in captured.err
     assert NASTY not in captured.out + captured.err
 
 
@@ -152,7 +160,10 @@ def test_process_missing_db_variable_names_it(
         code = runner()
     captured = capsys.readouterr()
     assert code != 0
-    assert missing in captured.err
+    if name == "decide":
+        assert json.loads(captured.err)["reason"] == "unavailable"
+    else:
+        assert missing in captured.err
     assert NASTY not in captured.out + captured.err
 
 

@@ -141,13 +141,19 @@ def test_unknown_tool_is_rejected_without_a_connection(tmp_path: Path) -> None:
     assert reply["reason"] == "invalid input"
 
 
-def test_published_and_enforced_schemas_are_the_same_objects() -> None:
+def test_published_schemas_come_from_the_enforced_ones() -> None:
     published = {tool.name: tool.inputSchema for tool in asyncio.run(server.list_tools())}
     assert set(published) == {"request_operation", "get_request", "execute_request"}
     assert set(tools.TOOL_SCHEMAS) == set(published)
     for name, schema in published.items():
-        assert schema is tools.TOOL_SCHEMAS[name]
+        assert schema == tools.TOOL_SCHEMAS[name]
         assert schema["additionalProperties"] is False
+    # One source: changing the enforced schema changes the published one. (The SDK model
+    # copies the dict, so object identity cannot be asserted on the published value.)
+    changed = {**tools.TOOL_SCHEMAS["get_request"], "description": "single source"}
+    with patch.dict(tools.TOOL_SCHEMAS, {"get_request": changed}):
+        again = {tool.name: tool.inputSchema for tool in asyncio.run(server.list_tools())}
+    assert again["get_request"]["description"] == "single source"
 
 
 # ---- H11: one reply shape --------------------------------------------------------------------
