@@ -88,7 +88,10 @@ printf '%s' "$OBSERVER" > "$HAP_SECRETS_BASE/tests/hap_observer"
 
 ### 2. Run the main suite
 
+Needs only `HAP_SECRETS_BASE` (step 1). `HAP_SYNTH_BASE` is not used and may be unset.
+
 ```bash
+docker compose config -q
 docker compose run --rm tests
 docker compose down -v
 ```
@@ -97,13 +100,14 @@ This starts PostgreSQL 17, runs `python -m hap.bootstrap` on the empty database,
 
 ### 3. Run the synthetic-password suite
 
-Passwords with reserved characters (`@ : / ? # % ' " \` and a space) are generated at test time and never committed. They use a separate PostgreSQL cluster because roles are cluster-wide.
+Passwords with reserved characters (`@ : / ? # % ' " \` and a space) are generated at test time and never committed. They use a separate PostgreSQL cluster because roles are cluster-wide, defined in `compose.synthetic.yaml`. This mode needs only `HAP_SYNTH_BASE`; `HAP_SECRETS_BASE` is not used and may be unset.
 
 ```bash
 export HAP_SYNTH_BASE=$(mktemp -d)
 python scripts/make_synthetic_secrets.py "$HAP_SYNTH_BASE"
-docker compose --profile synthetic run --rm tests_synth
-docker compose --profile synthetic down -v
+docker compose -f compose.synthetic.yaml config -q
+docker compose -f compose.synthetic.yaml run --rm tests_synth
+docker compose -f compose.synthetic.yaml down -v
 rm -rf "$HAP_SYNTH_BASE"
 ```
 
@@ -224,6 +228,8 @@ This repository contains **new code written with Kiro** (Claude Sonnet 4.5) for 
 An earlier experimental prototype (`ghostface-testbed`, built with Codex in 2021-2022) was used only as a **reference for requirements and test criteria**. **No code was copied** from that prototype or any other project.
 
 All code in this repository was written specifically for this product by the Kiro builder instance as part of work order GF-01-E1.
+
+E1-P1 and later packages use Claude Sonnet 5.5.
 
 ## License
 
