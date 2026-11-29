@@ -61,6 +61,10 @@ class FakeCursor:
 
     def execute(self, query: str, params: Any = None) -> None:
         self.conn.events.append(("execute", query, params))
+        normalized = " ".join(query.split())
+        for needle, error in self.conn.fail_on:
+            if needle in normalized:
+                raise error
         self.rows = self.conn.rows_for(query)
 
     def fetchall(self) -> list[dict[str, Any]]:
@@ -75,6 +79,10 @@ class FakeConn:
         self.status = status
         self.commit_error = commit_error
         self.on_commit: Callable[[], None] | None = None
+        self.exists = True
+        self.approval = True
+        self.fail_on: list[tuple[str, Exception]] = []
+        self.rollback_error: Exception | None = None
         self.clock_now: datetime = NOW
         self.expires_at: datetime = NOW + timedelta(seconds=90)
         self.info = SimpleNamespace(transaction_status=pq.TransactionStatus.IDLE)
@@ -97,11 +105,17 @@ class FakeConn:
             return [{"created_at": NOW, "expires_at": self.expires_at}]
         if "SELECT NOW()" in q or "SELECT clock_timestamp()" in q:
             return [{"now": self.clock_now}]
+        if q.startswith("SELECT status, operation FROM hap.requests"):
+            return [{"status": self.status, "operation": "increment"}] if self.exists else []
         if q.startswith("SELECT * FROM hap.requests"):
+            if not self.exists:
+                return []
             row = request_row(self.status)
             row["expires_at"] = self.expires_at
             return [row]
         if "FROM hap.approvals" in q:
+            if not self.approval:
+                return []
             return [{"approval_id": RID, "approved": True}]
         if "FROM hap.resource" in q:
             return [{"counter_name": "A", "counter_value": 4}]
@@ -125,6 +139,8 @@ class FakeConn:
 
     def rollback(self) -> None:
         self.events.append(("rollback",))
+        if self.rollback_error:
+            raise self.rollback_error
 
     def close(self) -> None:
         self.closed = True
