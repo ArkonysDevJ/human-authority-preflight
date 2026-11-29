@@ -28,7 +28,7 @@ All state is stored in PostgreSQL with role-based access control enforcing secur
 
 - Python 3.12+
 - PostgreSQL 17+ (for integration tests only; not required for unit tests)
-- Docker and Docker Compose (for integration tests only)
+- Docker and Docker Compose (for integration tests only; run by the Núcleo)
 
 ## Installation
 
@@ -62,71 +62,90 @@ python -m mypy hap
 
 ## Running Integration Tests (N2)
 
-Integration tests require Docker Compose and are designed to run in an isolated environment.
+Integration tests need Docker Compose. The builder does not run them; the Núcleo does.
 
-**Prerequisites:**
-- Docker and Docker Compose installed
-- Environment variable pointing to secrets directory:
-  ```bash
-  export HAP_SECRETS_BASE=/path/to/secrets
-  ```
-- Secrets directory structure:
-  ```
-  /path/to/secrets/
-  ├── postgres.txt      # Superuser password
-  ├── hap_executor.txt  # Executor role password
-  ├── hap_agent.txt     # Agent role password
-  └── hap_observer.txt  # Observer role password
-  ```
+### 1. Secrets
 
-**Run tests:**
+Each service mounts its own directory. Each file is named exactly like the login role, has no extension and holds that role's password. A single trailing newline is removed; nothing else is altered.
+
 ```bash
-docker compose run --rm tests
+export HAP_SECRETS_BASE=$HOME/hap-secrets     # any directory outside the repository
+umask 077
+for d in db bootstrap mcp observe tests; do mkdir -p "$HAP_SECRETS_BASE/$d"; done
+pw() { head -c 24 /dev/urandom | base64 | tr -d '\n'; }
+POSTGRES=$(pw); EXECUTOR=$(pw); AGENT=$(pw); OBSERVER=$(pw)
+printf '%s' "$POSTGRES" > "$HAP_SECRETS_BASE/db/postgres"
+printf '%s' "$POSTGRES" > "$HAP_SECRETS_BASE/bootstrap/postgres"
+printf '%s' "$EXECUTOR" > "$HAP_SECRETS_BASE/bootstrap/hap_executor"
+printf '%s' "$AGENT"    > "$HAP_SECRETS_BASE/bootstrap/hap_agent"
+printf '%s' "$OBSERVER" > "$HAP_SECRETS_BASE/bootstrap/hap_observer"
+printf '%s' "$EXECUTOR" > "$HAP_SECRETS_BASE/mcp/hap_executor"
+printf '%s' "$OBSERVER" > "$HAP_SECRETS_BASE/observe/hap_observer"
+printf '%s' "$EXECUTOR" > "$HAP_SECRETS_BASE/tests/hap_executor"
+printf '%s' "$AGENT"    > "$HAP_SECRETS_BASE/tests/hap_agent"
+printf '%s' "$OBSERVER" > "$HAP_SECRETS_BASE/tests/hap_observer"
 ```
 
-This will:
-1. Start a PostgreSQL 17 container
-2. Bootstrap the database schema and roles
-3. Run the integration test suite
-4. Exit with non-zero code on any failure
+### 2. Run the main suite
+
+```bash
+docker compose run --rm tests
+docker compose down -v
+```
+
+This starts PostgreSQL 17, runs `python -m hap.bootstrap` on the empty database, then runs `tests/integration`: second bootstrap keeps counters, roles and privileges seen from a separate connection, MCP initialization with exactly three tools, and the observer process.
+
+### 3. Run the synthetic-password suite
+
+Passwords with reserved characters (`@ : / ? # % ' " \` and a space) are generated at test time and never committed. They use a separate PostgreSQL cluster because roles are cluster-wide.
+
+```bash
+export HAP_SYNTH_BASE=$(mktemp -d)
+python scripts/make_synthetic_secrets.py "$HAP_SYNTH_BASE"
+docker compose --profile synthetic run --rm tests_synth
+docker compose --profile synthetic down -v
+rm -rf "$HAP_SYNTH_BASE"
+```
 
 ## Configuration
 
-All configuration is provided via environment variables and secret files, never from the repository.
+All configuration is provided through environment variables and secret files, never from the repository.
 
 ### Environment Variables
 
-- `HAP_DB_HOST` — PostgreSQL host (default: localhost)
-- `HAP_DB_PORT` — PostgreSQL port (default: 5432)
-- `HAP_DB_NAME` — Database name (default: hap)
-- `HAP_SECRET_DIR` — Directory containing role password files
-- `HAP_REQUEST_TTL_SECONDS` — Request time-to-live in seconds (default: 90, max: 86400)
+- `HAP_DB_HOST`: PostgreSQL host. **Required, no default.**
+- `HAP_DB_PORT`: PostgreSQL port. **Required, no default.**
+- `HAP_DB_NAME`: database name. **Required, no default.**
+- `HAP_SECRET_DIR`: directory with the secret files. Required.
+- `HAP_REQUEST_TTL_SECONDS`: request time-to-live in seconds (default: 90, max: 86400).
+- `HAP_BOOTSTRAP_USER`: database administrator used by bootstrap (default: `postgres`).
+
+If a required variable is missing, the process exits non-zero and the message names it.
 
 ### Secret Files
 
-The `HAP_SECRET_DIR` must contain one file per database role:
-- `hap_executor.txt` — Password for the executor role
-- `hap_agent.txt` — Password for the agent role (used by MCP server)
-- `hap_observer.txt` — Password for the observer role
+Each file in `HAP_SECRET_DIR` is named exactly like the login role it belongs to, with no extension (for example `hap_executor`). Its content is the role password. Each process reads only the file of the role it connects as:
+
+| Process | Connects as | Reads |
+| --- | --- | --- |
+| `python -m hap.mcp_server` | `hap_executor` | `hap_executor` |
+| `python -m hap.decide` | `hap_executor` | `hap_executor` |
+| `python -m hap.observe` | `hap_observer` | `hap_observer` |
+| `python -m hap.bootstrap` | `HAP_BOOTSTRAP_USER` | `<HAP_BOOTSTRAP_USER>`, `hap_executor`, `hap_agent`, `hap_observer` |
+
+Give each process its own directory containing only its files.
 
 ## Usage
 
 ### Bootstrap Database
 
 ```bash
-# Set required environment variables
-export HAP_DB_HOST=localhost
-export HAP_DB_PORT=5432
-export HAP_DB_NAME=hap
-export HAP_SECRET_DIR=/path/to/secrets
-export HAP_EXECUTOR_PASSWORD=executor_pass
-export HAP_AGENT_PASSWORD=agent_pass
-export HAP_OBSERVER_PASSWORD=observer_pass
-
-# Run bootstrap (idempotent)
+export HAP_DB_HOST=localhost HAP_DB_PORT=5432 HAP_DB_NAME=hap
+export HAP_SECRET_DIR=/path/to/bootstrap-secrets   # postgres, hap_executor, hap_agent, hap_observer
 python -m hap.bootstrap
 ```
 
+Bootstrap runs all its statements in one transaction. Every step is transactional in PostgreSQL, so there is no step that cannot be rolled back, and a failure leaves no partial schema. Running it again exits 0, creates nothing twice and keeps counter values. Passwords are set only for roles that the run creates. They travel as bound parameters of `set_config` and never appear in a statement text.
 ### Run MCP Server
 
 ```bash
