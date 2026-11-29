@@ -11,6 +11,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from psycopg import Connection
+from psycopg.types.json import Jsonb
 
 from hap.catalog import extract_target
 from hap.config import Config
@@ -75,7 +76,7 @@ def create_request(
         (
             str(request_id),
             operation,
-            params,
+            Jsonb(params),
             target,
             RequestStatus.PENDING.value,
             created_at,
@@ -404,7 +405,7 @@ def execute_request(
         SET status = %s, result = %s, outcome = %s, updated_at = NOW()
         WHERE request_id = %s
         """,
-        (RequestStatus.EXECUTED.value, result, Outcome.EXECUTED.value, str(request_id)),
+        (RequestStatus.EXECUTED.value, Jsonb(result), Outcome.EXECUTED.value, str(request_id)),
     )
 
     # Record invocation
