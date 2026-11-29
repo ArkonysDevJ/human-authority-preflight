@@ -232,8 +232,10 @@ def test_commit_rejected_by_database_is_rolled_back(tmp_path: Path, case: str) -
         reply = call(make_config(tmp_path))
     assert conn.positions("commit")
     assert conn.positions("rollback")
-    assert reply["outcome"] == "rolled_back"
-    assert reply["status"] not in {"pending", "approved", "executed", "denied", "expired"}
+    # A confirmed rollback of creation leaves no request: it is reported as a rejection.
+    assert reply["outcome"] == ("rejected" if case == "create" else "rolled_back")
+    # DN-18: execute reports the prior status; creation and reads make no claim.
+    assert reply["status"] == ("approved" if case == "execute" else None)
     assert reply["result"] is None
 
 

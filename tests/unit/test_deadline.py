@@ -89,7 +89,9 @@ def test_get_request_expires_at_the_boundary(tmp_path: Path) -> None:
     with patch("psycopg.connect", return_value=conn):
         reply = handle_get_request(make_config(tmp_path), str(RID))
     assert any("clock_timestamp()" in t for _, t in conn.statements())
-    assert reply["status"] == "expired"
+    updates = [e for e in conn.events if e[0] == "execute" and "UPDATE hap.requests" in e[1]]
+    assert updates and "expired" in updates[0][2]
+    assert reply["outcome"] == "read"
 
 
 def test_decision_exactly_at_the_deadline_is_rejected(

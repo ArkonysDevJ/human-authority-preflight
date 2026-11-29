@@ -26,24 +26,44 @@ def _failure(
     request_id: str | None = None,
     operation: str = "",
     params: dict[str, Any] | None = None,
+    attempted: dict[str, Any] | None = None,
+    prior_status: str | None = None,
 ) -> dict[str, Any]:
-    """Build the reply for a failed operation without claiming a status when unsure."""
+    """
+    Build the reply for a failed operation.
+
+    Args:
+        attempted: Response computed inside the transaction before a failed commit, if any
+        prior_status: Status the request had before the operation, for a confirmed rollback
+    """
     reason = sanitize_error(exc, tool)
     if isinstance(exc, IndeterminateError):
+        # No claim about the status. For creation, the id generated before the insert is
+        # returned so the caller can reconcile with get_request.
+        if attempted is not None and request_id is None:
+            request_id = attempted.get("request_id")
         return build_rejection(
             INDETERMINATE_REASON,
             request_id,
             operation,
             params,
             outcome="indeterminate",
-            status="unknown",
+            status=None,
         )
     if isinstance(exc, RolledBackError):
+        if prior_status is None:
+            # Creation (no request exists) or a read: report a plain rejection, no status.
+            if tool == "request_operation":
+                return build_rejection(
+                    "operation rolled back", None, operation, params, status=None
+                )
+            return build_rejection(
+                reason, request_id, operation, params, outcome="rolled_back", status=None
+            )
         return build_rejection(
-            reason, request_id, operation, params, outcome="rolled_back", status="unknown"
+            reason, request_id, operation, params, outcome="rolled_back", status=prior_status
         )
     return build_rejection(reason, request_id, operation, params)
-
 
 # Tool input schemas (all declare additionalProperties: false per §4.2)
 REQUEST_OPERATION_SCHEMA = {
@@ -91,15 +111,18 @@ def handle_request_operation(
     Returns:
         Response dictionary
     """
+    attempted: dict[str, Any] | None = None
     try:
         with get_connection(config, "hap_executor") as conn:
             with transaction(conn):
-                response = create_request(conn, config, operation, params)
+                attempted = create_request(conn, config, operation, params)
         # The transaction has committed: only now is the reply produced.
-        return response
+        return attempted
 
     except Exception as e:
-        return _failure(e, "request_operation", operation=operation, params=params)
+        return _failure(
+            e, "request_operation", operation=operation, params=params, attempted=attempted
+        )
 
 
 def handle_get_request(config: Config, request_id: str) -> dict[str, Any]:
@@ -134,7 +157,8 @@ def handle_execute_request(config: Config, request_id: str) -> dict[str, Any]:
     """
     Handle execute_request tool call.
 
-    Executes approved, unexpired request once or returns stored result.
+    Executes approved, unexpired request once or returns stored result. The reply is
+    produced only after the transaction has committed.
 
     Args:
         config: HAP configuration
@@ -148,12 +172,17 @@ def handle_execute_request(config: Config, request_id: str) -> dict[str, Any]:
     except ValueError:
         return build_rejection("request not found", request_id=request_id)
 
+    attempted: dict[str, Any] | None = None
     try:
         with get_connection(config, "hap_executor") as conn:
             # Use SERIALIZABLE isolation for execution
             with transaction(conn, isolation_level="SERIALIZABLE"):
-                response = execute_request(conn, request_uuid)
-        return response
+                attempted = execute_request(conn, request_uuid)
+        return attempted
 
     except Exception as e:
-        return _failure(e, "execute_request", request_id=request_id)
+        # A replay changes nothing but history: the prior status was "executed".
+        prior = None
+        if attempted is not None:
+            prior = "executed" if attempted.get("outcome") == "replayed" else "approved"
+        return _failure(e, "execute_request", request_id=request_id, prior_status=prior)
