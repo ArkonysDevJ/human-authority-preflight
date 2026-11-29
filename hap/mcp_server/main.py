@@ -4,6 +4,7 @@ MCP server implementation for HAP.
 Exposes exactly three tools over stdio: request_operation, get_request, execute_request.
 """
 
+import json
 import logging
 import sys
 from typing import Any
@@ -12,16 +13,10 @@ from mcp import types
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
 
+from hap.bom import checked_text_stream
 from hap.config import load_config, load_startup_config
-from hap.mcp_server.tools import (
-    EXECUTE_REQUEST_SCHEMA,
-    GET_REQUEST_SCHEMA,
-    REQUEST_OPERATION_SCHEMA,
-    handle_execute_request,
-    handle_get_request,
-    handle_request_operation,
-    handle_tool_call,  # noqa: F401  (used from E1-P6)
-)
+from hap.mcp_server.tools import TOOL_SCHEMAS, handle_tool_call
+from hap.models import build_rejection
 
 logger = logging.getLogger(__name__)
 
@@ -40,17 +35,17 @@ async def list_tools() -> list[types.Tool]:
         types.Tool(
             name="request_operation",
             description="Create a pending operation request",
-            inputSchema=REQUEST_OPERATION_SCHEMA,
+            inputSchema=TOOL_SCHEMAS["request_operation"],
         ),
         types.Tool(
             name="get_request",
             description="Get current state of a request",
-            inputSchema=GET_REQUEST_SCHEMA,
+            inputSchema=TOOL_SCHEMAS["get_request"],
         ),
         types.Tool(
             name="execute_request",
             description="Execute an approved request",
-            inputSchema=EXECUTE_REQUEST_SCHEMA,
+            inputSchema=TOOL_SCHEMAS["execute_request"],
         ),
     ]
 
@@ -59,6 +54,10 @@ async def list_tools() -> list[types.Tool]:
 async def call_tool(name: str, arguments: Any) -> list[types.TextContent]:
     """
     Handle tool calls.
+
+    Every reply has the nine public fields. A configuration or other failure inside the
+    call replies ``rejected`` / ``unavailable``; the diagnostic goes to the log by
+    exception type only (never the message, a path or an environment value).
 
     Args:
         name: Tool name
@@ -69,27 +68,10 @@ async def call_tool(name: str, arguments: Any) -> list[types.TextContent]:
     """
     try:
         config = load_config()
-    except ValueError as e:
-        return [types.TextContent(type="text", text=f'{{"error": "{e}"}}')]
-
-    if name == "request_operation":
-        operation = arguments.get("operation", "")
-        params = arguments.get("params", {})
-        result = handle_request_operation(config, operation, params)
-
-    elif name == "get_request":
-        request_id = arguments.get("request_id", "")
-        result = handle_get_request(config, request_id)
-
-    elif name == "execute_request":
-        request_id = arguments.get("request_id", "")
-        result = handle_execute_request(config, request_id)
-
-    else:
-        result = {"error": "unknown tool"}
-
-    # Return result as JSON text
-    import json
+        result = handle_tool_call(config, name, arguments)
+    except Exception as e:
+        logger.error("Tool %s unavailable (%s)", name, type(e).__name__)
+        result = build_rejection("unavailable")
 
     return [types.TextContent(type="text", text=json.dumps(result))]
 
@@ -98,7 +80,8 @@ def main() -> int:
     """
     Run MCP server over stdio.
 
-    Handles BOM stripping for Windows PowerShell 5.1 compatibility.
+    The stream is checked by ``hap.bom`` before the SDK reads it: one leading UTF-8 BOM
+    is removed, any other leading bytes end the session before any request is processed.
 
     Returns:
         Exit code (0 for success)
@@ -116,15 +99,18 @@ def main() -> int:
         print(f"Configuration error: {e}", file=sys.stderr)
         return 1
 
-    # Note: BOM handling would need to be implemented at the transport layer
-    # For now, we rely on the MCP SDK's stdio handling
-    # In production, wrap sys.stdin with BOM detection
+    try:
+        stdin = checked_text_stream(sys.stdin.buffer)
+    except ValueError as e:
+        print(f"Transport error: {e}; session ended", file=sys.stderr)
+        return 1
 
-    # Run server
     import asyncio
 
+    import anyio
+
     async def run_server() -> None:
-        async with stdio_server() as (read_stream, write_stream):
+        async with stdio_server(stdin=anyio.wrap_file(stdin)) as (read_stream, write_stream):
             await app.run(read_stream, write_stream, app.create_initialization_options())
 
     asyncio.run(run_server())
