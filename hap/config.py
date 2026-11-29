@@ -39,7 +39,7 @@ def load_config() -> Config:
     - HAP_DB_HOST
     - HAP_DB_PORT
     - HAP_DB_NAME
-    - HAP_SECRET_DIR
+    - HAP_SECRET_DIR (directory with one role-named file per login role)
 
     Optional:
     - HAP_REQUEST_TTL_SECONDS (default: 90, range: >0 and ≤86400)
@@ -99,7 +99,10 @@ def load_config() -> Config:
 
 def load_password(secret_dir: Path, role: str) -> str:
     """
-    Load password for a database role from secret directory.
+    Load the password of a database role from its secret file.
+
+    The file is named exactly like the role, with no extension. One trailing newline
+    is removed; nothing else is altered.
 
     Args:
         secret_dir: Path to secret directory
@@ -109,18 +112,47 @@ def load_password(secret_dir: Path, role: str) -> str:
         Password string
 
     Raises:
-        ValueError: If password file not found or empty
+        ValueError: If the role is not a plain file name, or the file is missing,
+            unreadable or empty. The message never contains file content.
     """
-    password_file = secret_dir / f"{role}.txt"
-    if not password_file.exists():
-        raise ValueError(f"Password file not found: {password_file}")
+    if not role or role in (".", "..") or "/" in role or "\\" in role or "\x00" in role:
+        raise ValueError("Invalid role name for secret file")
 
-    password = password_file.read_text().strip()
+    password_file = secret_dir / role
+    try:
+        raw = password_file.read_bytes()
+    except OSError as e:
+        raise ValueError(f"Secret file for role '{role}' not found or unreadable") from e
+
+    try:
+        password = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValueError(f"Secret file for role '{role}' is not valid UTF-8") from None
+
+    if password.endswith("\r\n"):
+        password = password[:-2]
+    elif password.endswith("\n"):
+        password = password[:-1]
+
     if not password:
-        raise ValueError(f"Password file is empty: {password_file}")
+        raise ValueError(f"Secret file for role '{role}' is empty")
 
     return password
 
+
+def load_startup_config(role: str) -> Config:
+    """
+    Load configuration and check that the secret file of ``role`` is readable.
+
+    Each process calls this with the role it connects as, so it fails at start with
+    a clear message instead of at the first connection.
+
+    Raises:
+        ValueError: If a variable or the role's secret file is missing or invalid.
+    """
+    config = load_config()
+    load_password(config.database.secret_dir, role)
+    return config
 
 def validate_config(config: Config) -> None:
     """
@@ -132,13 +164,8 @@ def validate_config(config: Config) -> None:
     Raises:
         ValueError: If configuration is invalid
     """
-    # Check secret files exist for all roles
-    required_roles = ["hap_executor", "hap_agent", "hap_observer"]
-    for role in required_roles:
-        password_file = config.database.secret_dir / f"{role}.txt"
-        if not password_file.exists():
-            raise ValueError(f"Missing password file for {role}: {password_file}")
-
+    # Secret files are checked per process by load_startup_config; each process
+    # needs only the file of the role it connects as.
     # Validate TTL range
     if config.request_ttl_seconds <= 0 or config.request_ttl_seconds > 86400:
         raise ValueError(
@@ -153,8 +180,3 @@ def validate_config(config: Config) -> None:
         f"db={config.database.name}, "
         f"ttl={config.request_ttl_seconds}s"
     )
-
-
-def load_startup_config(role: str) -> Config:
-    """Load configuration and check that the secret file of ``role`` is readable."""
-    raise NotImplementedError("load_startup_config")
