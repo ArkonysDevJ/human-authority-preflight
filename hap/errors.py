@@ -38,9 +38,11 @@ class RejectedError(HAPError):
 
 
 class DatabaseError(HAPError):
-    """Database operation failed."""
+    """Database operation failed. ``sqlstate`` keeps the driver category (never shown)."""
 
-    pass
+    def __init__(self, message: str = "", sqlstate: str | None = None) -> None:
+        super().__init__(message)
+        self.sqlstate = sqlstate
 
 
 class IndeterminateError(HAPError):
@@ -50,9 +52,11 @@ class IndeterminateError(HAPError):
 
 
 class RolledBackError(HAPError):
-    """The database reported an error at commit and the transaction was rolled back."""
+    """The transaction was rolled back and the rollback was confirmed: no effect."""
 
-    pass
+    def __init__(self, message: str = "", *, lock_timeout: bool = False) -> None:
+        super().__init__(message)
+        self.lock_timeout = lock_timeout
 
 
 def sanitize_error(exc: Exception, context: str = "") -> str:

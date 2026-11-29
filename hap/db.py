@@ -78,13 +78,19 @@ _ISOLATION_LEVELS = {
 }
 
 
-def _rollback(conn: Connection[dict[str, Any]]) -> None:
-    """Roll back, ignoring failures on a connection that is already unusable."""
+LOCK_NOT_AVAILABLE = "55P03"
+
+
+def _rollback(conn: Connection[dict[str, Any]]) -> bool:
+    """Roll back and report whether the rollback is confirmed."""
     try:
-        if not conn.closed and not conn.broken:
-            conn.rollback()
+        if conn.closed or conn.broken:
+            return False
+        conn.rollback()
+        return True
     except psycopg.Error:
         logger.error("Rollback failed")
+        return False
 
 
 @contextmanager
@@ -125,10 +131,18 @@ def transaction(
 
     try:
         yield conn
-    except psycopg.Error as e:
-        _rollback(conn)
-        logger.error("Transaction failed (%s)", type(e).__name__)
-        raise DatabaseError("Transaction failed") from None
+    except (psycopg.Error, DatabaseError) as e:
+        # A database failure before commit. The category (SQLSTATE) is kept for the
+        # caller; the rollback decides what may be claimed.
+        sqlstate = getattr(e, "sqlstate", None)
+        confirmed = _rollback(conn)
+        logger.error("Transaction failed (%s, %s)", type(e).__name__, sqlstate)
+        if not confirmed:
+            # The result cannot be known from here: do not infer "no effect".
+            raise IndeterminateError("Rollback not confirmed") from None
+        raise RolledBackError(
+            "Transaction rolled back", lock_timeout=sqlstate == LOCK_NOT_AVAILABLE
+        ) from None
     except BaseException:
         _rollback(conn)
         raise
@@ -167,8 +181,8 @@ def execute_query(
             results = cur.fetchall()
             return list(results) if results else []
     except psycopg.Error as e:
-        logger.error(f"Query failed: {query}")
-        raise DatabaseError("Query execution failed") from e
+        logger.error("Query failed (%s)", e.sqlstate)
+        raise DatabaseError("Query execution failed", sqlstate=e.sqlstate) from None
 
 
 def execute_command(
@@ -193,5 +207,5 @@ def execute_command(
             cur.execute(command, params or ())
             return cur.rowcount
     except psycopg.Error as e:
-        logger.error(f"Command failed: {command}")
-        raise DatabaseError("Command execution failed") from e
+        logger.error("Command failed (%s)", e.sqlstate)
+        raise DatabaseError("Command execution failed", sqlstate=e.sqlstate) from None
