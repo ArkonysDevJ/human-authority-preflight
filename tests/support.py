@@ -3,9 +3,12 @@
 Nothing in this module imports the code under test. Secrets are read with plain file I/O.
 """
 
+import json
 import os
 import subprocess
 import sys
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +39,7 @@ def run_module(
     port: str,
     dbname: str,
     extra: dict[str, str] | None = None,
+    args: list[str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run ``python -m <module>`` as a separate process and wait for it to exit."""
     env = {
@@ -47,7 +51,11 @@ def run_module(
     }
     env.update(extra or {})
     return subprocess.run(
-        [sys.executable, "-m", module], env=env, capture_output=True, text=True, timeout=120
+        [sys.executable, "-m", module, *(args or [])],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
     )
 
 
@@ -69,6 +77,40 @@ async def list_mcp_tools(secret_dir: Path, host: str, port: str, dbname: str) ->
             await session.initialize()
             result = await session.list_tools()
             return [tool.name for tool in result.tools]
+
+
+@asynccontextmanager
+async def mcp_session(
+    secret_dir: Path, host: str, port: str, dbname: str
+) -> AsyncIterator[ClientSession]:
+    """Start ``python -m hap.mcp_server`` over stdio and yield an initialized client.
+
+    Leaving the context closes the client and ends the server process.
+    """
+    params = StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "hap.mcp_server"],
+        env={
+            "PATH": os.environ.get("PATH", ""),
+            "HAP_DB_HOST": host,
+            "HAP_DB_PORT": port,
+            "HAP_DB_NAME": dbname,
+            "HAP_SECRET_DIR": str(secret_dir),
+        },
+    )
+    async with stdio_client(params) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            yield session
+
+
+async def call_tool(session: ClientSession, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """Call a tool and parse its single JSON text reply."""
+    result = await session.call_tool(name, arguments)
+    text = result.content[0].text  # type: ignore[union-attr]
+    parsed = json.loads(text)
+    assert isinstance(parsed, dict)
+    return parsed
 
 
 EXPECTED_PRIVILEGES: dict[str, dict[str, set[str]]] = {
