@@ -8,15 +8,15 @@ This repository implements **E1: Consent Gateway Core (P1)**, the foundational p
 
 - **Request-approval-execute workflow**: Agents request operations, humans approve or deny, agents execute approved requests
 - **Time-bound approvals**: Requests expire after a configurable TTL (default 90 seconds)
-- **Exactly-once execution**: Approved requests execute once; retries return stored results
-- **Approval binding**: Approvals are cryptographically bound to request, operation, target and parameters
+- **Single execution (design goal)**: The approval is consumed in the same database transaction as the effect, under row locks, and a retry of an executed request returns the stored result. Covered by integration tests C-03 and C-04; the concurrent case (C-08) is not yet verified
+- **Approval binding**: An approval row references its request through a composite foreign key over request id, operation and target, so the database refuses an approval for a different target. This is a database constraint, not cryptography. Parameters are not part of the key; the target is derived from them when the request is created
 - **Role-based security**: Separate database roles for executor, agent and observer
-- **Complete audit trail**: All invocations recorded, including reads, retries and rejections
+- **Invocation history (partially implemented)**: Reads, creations, executions and replays write insert-only history rows. Rejections raised inside a transaction are not yet reliably recorded, so the history is not yet complete
 - **MCP interface**: Standard Model Context Protocol server for agent integration
 
 ## Architecture
 
-Three isolated processes enforce the consent gateway invariants:
+The design uses three separate processes with separate database roles. They are not isolated at operating-system level; the separation is by process and by database grants:
 
 1. **MCP Server** (`hap.mcp_server`) — Agent-facing interface (read-only on approvals)
 2. **Decision CLI** (`hap.decide`) — Human-facing approval/denial interface (never exposed to agents)
@@ -202,7 +202,7 @@ See `.kiro/specs/e1-consent-core/requirements.md` for detailed criteria descript
 
 ### Invariants
 
-The system enforces 10 invariants (GF-INV-01 to GF-INV-10):
+The design targets 10 invariants (GF-INV-01 to GF-INV-10). They are design goals, not demonstrated properties: only the criteria named in "Current verification status" above have passing tests, and independent verification has not been performed.
 
 1. **Credential isolation**: Only the executor holds write credentials
 2. **No effect without approval**: Operations require valid human approval
@@ -234,6 +234,8 @@ An earlier experimental prototype (`ghostface-testbed`, built with Codex) was us
 All code in this repository was written specifically for this product by the Kiro builder instance as part of work order GF-01-E1.
 
 E1-P1 and later packages use Claude Sonnet 5.5.
+
+The Núcleo authored commit `1071c55` (documentation only).
 
 ## License
 
