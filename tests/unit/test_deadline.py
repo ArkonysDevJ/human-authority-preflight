@@ -50,7 +50,7 @@ def test_authorizing_check_follows_all_locks_and_precedes_the_effect() -> None:
     execute_request(conn, RID)  # type: ignore[arg-type]
     texts = [text for _, text in conn.statements()]
     assert not any("SELECT NOW()" in t for t in texts)
-    request_lock = index_of(conn, "hap.requests WHERE request_id = %s FOR UPDATE NOWAIT")
+    request_lock = index_of(conn, "hap.requests WHERE request_id = %s FOR UPDATE")
     approval_lock = index_of(conn, "FROM hap.approvals")
     resource_lock = index_of(conn, "FROM hap.resource")
     clock = index_of(conn, "clock_timestamp()")

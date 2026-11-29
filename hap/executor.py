@@ -3,6 +3,10 @@ Executor logic for HAP operations.
 
 Handles request creation, retrieval and execution with proper transaction
 semantics, approval consumption and rollback detection.
+
+A domain outcome (rejection, unknown request, invalid input) is a normal result: its
+record is written and the caller commits it. Database failures are not caught here;
+they abort the transaction and are classified by ``hap.db.transaction``.
 """
 
 import logging
@@ -15,11 +19,100 @@ from psycopg.types.json import Jsonb
 from hap.catalog import extract_target
 from hap.config import Config
 from hap.db import execute_command, execute_query
-from hap.errors import NotFoundError, RejectedError
-from hap.models import Outcome, RequestModel, RequestStatus, build_response
+from hap.models import Outcome, RequestModel, RequestStatus, build_rejection, build_response
 from hap.validation import validate_operation, validate_params
 
 logger = logging.getLogger(__name__)
+
+# Bounded waits (E1-P4). The request row lock is the contention point. Later waits are
+# longer so that a lock held past the deadline is still decided by the deadline check.
+REQUEST_LOCK_TIMEOUT_MS = 3000
+EFFECT_LOCK_TIMEOUT_MS = 30000
+
+
+def _set_lock_timeout(conn: Connection[dict[str, Any]], milliseconds: int) -> None:
+    """Set the transaction-local lock timeout (a SELECT, not a SET statement)."""
+    execute_query(
+        conn, "SELECT set_config('lock_timeout', %s, true)", (f"{milliseconds}ms",)
+    )
+
+
+def record_orphan(conn: Connection[dict[str, Any]], request_id: str, operation: str) -> None:
+    """Record an invocation that has no request. Failures propagate (never silenced)."""
+    execute_command(
+        conn,
+        """
+        INSERT INTO hap.orphan_invocations (request_id, operation, outcome)
+        VALUES (%s, %s, %s)
+        """,
+        (request_id, operation[:128], Outcome.REJECTED.value),
+    )
+
+
+def _record_history(
+    conn: Connection[dict[str, Any]], request_id: Any, operation: str, outcome: Outcome
+) -> None:
+    execute_command(
+        conn,
+        """
+        INSERT INTO hap.invocation_history (request_id, operation, outcome)
+        VALUES (%s, %s, %s)
+        """,
+        (str(request_id), operation, outcome.value),
+    )
+
+
+def _not_found(conn: Connection[dict[str, Any]], request_id: str) -> dict[str, Any]:
+    """Record an orphan invocation and return the rejection (committed by the caller)."""
+    record_orphan(conn, request_id, "")
+    return build_rejection("request not found", request_id=request_id)
+
+
+def _reply(request: dict[str, Any], outcome: Outcome, reason: str | None = None) -> dict[str, Any]:
+    reply: dict[str, Any] = {
+        "request_id": str(request["request_id"]),
+        "operation": request["operation"],
+        "params": request["params"],
+        "status": request["status"],
+        "created_at": request["created_at"].isoformat(),
+        "expires_at": request["expires_at"].isoformat(),
+        "result": request["result"] if outcome in (Outcome.REPLAYED, Outcome.READ) else None,
+        "outcome": outcome.value,
+    }
+    if reason is not None:
+        reply["reason"] = reason
+    return reply
+
+
+def _reject(
+    conn: Connection[dict[str, Any]], request: dict[str, Any], reason: str
+) -> dict[str, Any]:
+    """Record a rejection of an existing request and return it as a normal result."""
+    _record_history(conn, request["request_id"], request["operation"], Outcome.REJECTED)
+    return _reply(request, Outcome.REJECTED, reason)
+
+
+def record_rollback(conn: Connection[dict[str, Any]], request_id: str) -> str | None:
+    """
+    Record, in a new transaction, an invocation whose own transaction was rolled back.
+
+    Returns the status the request currently has (None when it does not exist).
+    """
+    rows = execute_query(
+        conn, "SELECT status, operation FROM hap.requests WHERE request_id = %s", (request_id,)
+    )
+    if not rows:
+        execute_command(
+            conn,
+            """
+            INSERT INTO hap.orphan_invocations (request_id, operation, outcome)
+            VALUES (%s, %s, %s)
+            """,
+            (request_id, "", Outcome.ROLLED_BACK.value),
+        )
+        return None
+    _record_history(conn, request_id, rows[0]["operation"], Outcome.ROLLED_BACK)
+    return str(rows[0]["status"])
 
 
 def create_request(
@@ -27,6 +120,7 @@ def create_request(
     config: Config,
     operation: str,
     params: dict[str, Any],
+    request_id: UUID | None = None,
 ) -> dict[str, Any]:
     """
     Create a new pending request.
@@ -36,32 +130,27 @@ def create_request(
         config: HAP configuration
         operation: Operation name
         params: Operation parameters
+        request_id: Identifier to use; generated when omitted. The handler passes one so
+            it can name the request if the commit result is unknown.
 
     Returns:
-        Response dictionary
-
-    Raises:
-        RejectedError: If operation or params invalid
+        Response dictionary. Invalid input yields a rejection, recorded as an orphan
+        invocation; no request is created.
     """
-    # Validate operation and params
+    # Invalid input is a domain rejection: no request, an orphan record, committed.
     try:
         validate_operation(operation)
         validate_params(operation, params)
-    except Exception as e:
-        logger.warning(f"Request validation failed: {e}")
-        raise RejectedError("invalid parameters") from e
-
-    # Extract target
-    try:
         target = extract_target(operation, params)
-    except ValueError as e:
-        logger.warning(f"Target extraction failed: {e}")
-        raise RejectedError("invalid parameters") from e
+    except Exception as e:
+        logger.warning("Request validation failed (%s)", type(e).__name__)
+        record_orphan(conn, str(uuid4()), str(operation))
+        return build_rejection("invalid parameters", operation=str(operation), params=params)
 
     # The request id is generated before the insert so that a caller can reconcile with
     # get_request if the commit result is unknown. Both timestamps come from the database
     # clock at insertion; Python computes neither.
-    request_id = uuid4()
+    request_id = request_id or uuid4()
     rows = execute_query(
         conn,
         """
@@ -84,17 +173,9 @@ def create_request(
     )
     created_at = rows[0]["created_at"]
     expires_at = rows[0]["expires_at"]
-    # Record invocation
-    execute_command(
-        conn,
-        """
-        INSERT INTO hap.invocation_history (request_id, operation, outcome)
-        VALUES (%s, %s, %s)
-        """,
-        (str(request_id), operation, Outcome.CREATED.value),
-    )
 
-    # Build response
+    _record_history(conn, request_id, operation, Outcome.CREATED)
+
     request = RequestModel(
         request_id=request_id,
         operation=operation,
@@ -116,17 +197,17 @@ def get_request(
     """
     Get request by ID, optionally checking and updating expiry.
 
+    An unknown request is a rejection recorded as an orphan invocation.
+
     Args:
-        conn: Database connection (as hap_executor for expiry check, hap_agent for read)
+        conn: Database connection (as hap_executor)
         request_id: Request UUID
         check_expiry: Whether to check and update expiry status
 
     Returns:
         Response dictionary
-
-    Raises:
-        NotFoundError: If request not found
     """
+    _set_lock_timeout(conn, REQUEST_LOCK_TIMEOUT_MS)
     rows = execute_query(
         conn,
         "SELECT * FROM hap.requests WHERE request_id = %s",
@@ -134,20 +215,7 @@ def get_request(
     )
 
     if not rows:
-        # Record orphan invocation
-        try:
-            execute_command(
-                conn,
-                """
-                INSERT INTO hap.orphan_invocations (request_id, operation, outcome)
-                VALUES (%s, %s, %s)
-                """,
-                (str(request_id), "", Outcome.REJECTED.value),
-            )
-        except Exception as e:
-            logger.warning(f"Failed to record orphan invocation: {e}")
-
-        raise NotFoundError(f"Request not found: {request_id}")
+        return _not_found(conn, str(request_id))
 
     request = rows[0]
 
@@ -157,7 +225,6 @@ def get_request(
         now = now_rows[0]["now"]
 
         if now >= request["expires_at"]:
-            # Update to expired
             execute_command(
                 conn,
                 """
@@ -167,8 +234,6 @@ def get_request(
                 """,
                 (RequestStatus.EXPIRED.value, Outcome.EXPIRED.value, str(request_id)),
             )
-
-            # Refresh request
             rows = execute_query(
                 conn,
                 "SELECT * FROM hap.requests WHERE request_id = %s",
@@ -176,138 +241,57 @@ def get_request(
             )
             request = rows[0]
 
-    # Record invocation
-    execute_command(
-        conn,
-        """
-        INSERT INTO hap.invocation_history (request_id, operation, outcome)
-        VALUES (%s, %s, %s)
-        """,
-        (str(request_id), request["operation"], Outcome.READ.value),
-    )
-
-    # Build response
-    return {
-        "request_id": str(request["request_id"]),
-        "operation": request["operation"],
-        "params": request["params"],
-        "status": request["status"],
-        "created_at": request["created_at"].isoformat(),
-        "expires_at": request["expires_at"].isoformat(),
-        "result": request["result"],
-        "outcome": Outcome.READ.value,
-    }
+    _record_history(conn, request_id, request["operation"], Outcome.READ)
+    return _reply(request, Outcome.READ)
 
 
-def execute_request(
-    conn: Connection[dict[str, Any]], request_id: UUID
-) -> dict[str, Any]:
+def execute_request(conn: Connection[dict[str, Any]], request_id: UUID) -> dict[str, Any]:
     """
     Execute an approved request.
 
     Implements GF-INV-02 through GF-INV-05: approval checking, binding,
-    atomic consumption, and deadline enforcement.
+    atomic consumption, and deadline enforcement. Every rejection is a normal result:
+    its history row and any status transition are committed by the caller.
 
     Args:
         conn: Database connection (as hap_executor)
         request_id: Request UUID
 
     Returns:
-        Response dictionary
-
-    Raises:
-        NotFoundError: If request not found
-        RejectedError: If request not approved, expired, or denied
-        IndeterminateError: If cannot determine commit status
+        Response dictionary (executed, replayed or rejected)
     """
-    # Lock request with NOWAIT (fail fast on contention)
-    try:
-        rows = execute_query(
-            conn,
-            "SELECT * FROM hap.requests WHERE request_id = %s FOR UPDATE NOWAIT",
-            (str(request_id),),
-        )
-    except Exception as e:
-        logger.warning(f"Failed to lock request {request_id}: {e}")
-        # Record orphan invocation
-        try:
-            execute_command(
-                conn,
-                """
-                INSERT INTO hap.orphan_invocations (request_id, operation, outcome)
-                VALUES (%s, %s, %s)
-                """,
-                (str(request_id), "", Outcome.REJECTED.value),
-            )
-        except Exception:
-            pass
-        raise NotFoundError(f"Request not found: {request_id}") from e
+    # Bounded wait on the request row: contention is not absence.
+    _set_lock_timeout(conn, REQUEST_LOCK_TIMEOUT_MS)
+    rows = execute_query(
+        conn,
+        "SELECT * FROM hap.requests WHERE request_id = %s FOR UPDATE",
+        (str(request_id),),
+    )
 
     if not rows:
-        # Record orphan
-        try:
-            execute_command(
-                conn,
-                """
-                INSERT INTO hap.orphan_invocations (request_id, operation, outcome)
-                VALUES (%s, %s, %s)
-                """,
-                (str(request_id), "", Outcome.REJECTED.value),
-            )
-        except Exception:
-            pass
-        raise NotFoundError(f"Request not found: {request_id}")
+        return _not_found(conn, str(request_id))
 
     request = rows[0]
     operation = request["operation"]
     target = request["target"]
-
-    # Check status
     status = request["status"]
 
     if status == "executed":
-        # Return stored result (replay)
-        execute_command(
-            conn,
-            """
-            INSERT INTO hap.invocation_history (request_id, operation, outcome)
-            VALUES (%s, %s, %s)
-            """,
-            (str(request_id), operation, Outcome.REPLAYED.value),
-        )
-
-        return {
-            "request_id": str(request["request_id"]),
-            "operation": request["operation"],
-            "params": request["params"],
-            "status": request["status"],
-            "created_at": request["created_at"].isoformat(),
-            "expires_at": request["expires_at"].isoformat(),
-            "result": request["result"],
-            "outcome": Outcome.REPLAYED.value,
-        }
+        _record_history(conn, request_id, operation, Outcome.REPLAYED)
+        return _reply(request, Outcome.REPLAYED)
 
     if status in ("denied", "expired", "failed"):
-        execute_command(
-            conn,
-            """
-            INSERT INTO hap.invocation_history (request_id, operation, outcome)
-            VALUES (%s, %s, %s)
-            """,
-            (str(request_id), operation, Outcome.REJECTED.value),
-        )
-        raise RejectedError(status)
+        return _reject(conn, request, status)
 
     if status != "approved":
-        execute_command(
-            conn,
-            """
-            INSERT INTO hap.invocation_history (request_id, operation, outcome)
-            VALUES (%s, %s, %s)
-            """,
-            (str(request_id), operation, Outcome.REJECTED.value),
-        )
-        raise RejectedError("not approved")
+        # Pending: the deadline may have passed; record the expiry lazily.
+        now_rows = execute_query(conn, "SELECT clock_timestamp() AS now")
+        if now_rows[0]["now"] >= request["expires_at"]:
+            return _record_expired(conn, request)
+        return _reject(conn, request, "not approved")
+
+    # Later waits are longer; the deadline check after the last lock decides.
+    _set_lock_timeout(conn, EFFECT_LOCK_TIMEOUT_MS)
 
     # Check approval (composite FK enforces binding - GF-INV-03)
     approval_rows = execute_query(
@@ -321,15 +305,7 @@ def execute_request(
     )
 
     if not approval_rows or not approval_rows[0]["approved"]:
-        execute_command(
-            conn,
-            """
-            INSERT INTO hap.invocation_history (request_id, operation, outcome)
-            VALUES (%s, %s, %s)
-            """,
-            (str(request_id), operation, Outcome.REJECTED.value),
-        )
-        raise RejectedError("not approved")
+        return _reject(conn, request, "not approved")
 
     approval = approval_rows[0]
 
@@ -341,15 +317,7 @@ def execute_request(
     )
 
     if not resource_rows:
-        execute_command(
-            conn,
-            """
-            INSERT INTO hap.invocation_history (request_id, operation, outcome)
-            VALUES (%s, %s, %s)
-            """,
-            (str(request_id), operation, Outcome.REJECTED.value),
-        )
-        raise RejectedError("resource not found")
+        return _reject(conn, request, "resource not found")
 
     resource = resource_rows[0]
 
@@ -386,17 +354,8 @@ def execute_request(
         (RequestStatus.EXECUTED.value, Jsonb(result), Outcome.EXECUTED.value, str(request_id)),
     )
 
-    # Record invocation
-    execute_command(
-        conn,
-        """
-        INSERT INTO hap.invocation_history (request_id, operation, outcome)
-        VALUES (%s, %s, %s)
-        """,
-        (str(request_id), operation, Outcome.EXECUTED.value),
-    )
+    _record_history(conn, request_id, operation, Outcome.EXECUTED)
 
-    # Return response
     return {
         "request_id": str(request["request_id"]),
         "operation": request["operation"],
@@ -426,22 +385,7 @@ def _record_expired(conn: Connection[dict[str, Any]], request: dict[str, Any]) -
         """,
         (RequestStatus.EXPIRED.value, Outcome.EXPIRED.value, str(request_id)),
     )
-    execute_command(
-        conn,
-        """
-        INSERT INTO hap.invocation_history (request_id, operation, outcome)
-        VALUES (%s, %s, %s)
-        """,
-        (str(request_id), request["operation"], Outcome.REJECTED.value),
-    )
-    return {
-        "request_id": str(request_id),
-        "operation": request["operation"],
-        "params": request["params"],
-        "status": RequestStatus.EXPIRED.value,
-        "created_at": request["created_at"].isoformat(),
-        "expires_at": request["expires_at"].isoformat(),
-        "result": None,
-        "outcome": Outcome.REJECTED.value,
-        "reason": "expired",
-    }
+    _record_history(conn, request_id, request["operation"], Outcome.REJECTED)
+    expired = dict(request)
+    expired["status"] = RequestStatus.EXPIRED.value
+    return _reply(expired, Outcome.REJECTED, "expired")

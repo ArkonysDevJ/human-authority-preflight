@@ -255,15 +255,15 @@ def test_commit_rejected_by_database_is_rolled_back(tmp_path: Path, case: str) -
     assert reply["result"] is None
 
 
-@pytest.mark.parametrize("case", list(CALLS))
+@pytest.mark.parametrize("case", ["create", "read"])
 def test_error_before_commit_rolls_back_and_never_commits(tmp_path: Path, case: str) -> None:
     status, _, call = CALLS[case]
-    conn = FakeConn("denied" if case == "execute" else status)
-    if case != "execute":
-        conn.rows_for = lambda q: (_ for _ in ()).throw(psycopg.OperationalError("down"))  # type: ignore[method-assign]
-    with patch("psycopg.connect", return_value=conn):
+    conn = FakeConn(status)
+    conn.rows_for = lambda q: (_ for _ in ()).throw(psycopg.OperationalError("down"))  # type: ignore[method-assign]
+    with patch("psycopg.connect", side_effect=[conn, FakeConn(status)]):
         reply = call(make_config(tmp_path))
-    assert reply["outcome"] == "rejected"
+    # E1-P4: a confirmed rollback before commit is rolled_back; creation keeps DN-18 (rejected).
+    assert reply["outcome"] == ("rejected" if case == "create" else "rolled_back")
     assert not conn.positions("commit")
     assert conn.positions("rollback")
 

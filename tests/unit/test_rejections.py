@@ -166,7 +166,8 @@ def test_bounded_wait_replaces_nowait(tmp_path: Path) -> None:
         i for i, t in conn.statements() if "hap.requests WHERE request_id = %s FOR UPDATE" in t
     )
     assert timeout < lock
-    assert "3000ms" in dict(conn.statements())[timeout]
+    timeouts = [e for e in conn.events if e[0] == "execute" and "lock_timeout" in e[1]]
+    assert timeouts[0][2] == ("3000ms",)
 
 
 # ---- H07: errors are classified by phase ---------------------------------------------------
