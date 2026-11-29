@@ -19,27 +19,22 @@ from hap.errors import DatabaseError
 logger = logging.getLogger(__name__)
 
 
-def get_connection_string(config: Config, role: str) -> str:
+def connection_params(config: Config, role: str) -> dict[str, Any]:
     """
-    Build connection string for a database role.
+    Build keyword arguments for ``psycopg.connect`` as ``role``.
 
-    Args:
-        config: HAP configuration
-        role: Database role name (e.g., "hap_executor")
-
-    Returns:
-        PostgreSQL connection string
+    The password is passed as a separate parameter, never formatted into a URI.
 
     Raises:
-        ValueError: If password cannot be loaded
+        ValueError: If the role's secret file cannot be read.
     """
-    password = load_password(config.database.secret_dir, role)
-
-    return (
-        f"postgresql://{role}:{password}@"
-        f"{config.database.host}:{config.database.port}/{config.database.name}"
-    )
-
+    return {
+        "host": config.database.host,
+        "port": config.database.port,
+        "dbname": config.database.name,
+        "user": role,
+        "password": load_password(config.database.secret_dir, role),
+    }
 
 @contextmanager
 def get_connection(
@@ -58,17 +53,22 @@ def get_connection(
     Raises:
         DatabaseError: If connection fails
     """
-    conn_str = get_connection_string(config, role)
+    params = connection_params(config, role)
 
     try:
-        conn = psycopg.connect(conn_str, row_factory=dict_row, autocommit=False)
-        try:
-            yield conn
-        finally:
-            conn.close()
+        conn = psycopg.connect(**params, row_factory=dict_row, autocommit=False)
     except psycopg.Error as e:
-        logger.error(f"Database connection failed for role {role}: {e}")
-        raise DatabaseError(f"Failed to connect as {role}") from e
+        # Driver text is not logged: it may echo connection parameters.
+        logger.error("Database connection failed for role %s (%s)", role, type(e).__name__)
+        raise DatabaseError(f"Failed to connect as {role}") from None
+
+    try:
+        yield conn
+    except psycopg.Error as e:
+        logger.error("Database error for role %s (%s)", role, type(e).__name__)
+        raise DatabaseError(f"Failed to connect as {role}") from None
+    finally:
+        conn.close()
 
 
 @contextmanager
@@ -150,8 +150,3 @@ def execute_command(
     except psycopg.Error as e:
         logger.error(f"Command failed: {command}")
         raise DatabaseError("Command execution failed") from e
-
-
-def connection_params(config: Config, role: str) -> dict[str, Any]:
-    """Return keyword arguments for ``psycopg.connect`` as ``role``."""
-    raise NotImplementedError("connection_params")
