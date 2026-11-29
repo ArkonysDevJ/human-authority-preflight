@@ -184,7 +184,11 @@ python -m hap.observe --watch
 
 ## Conformance Criteria
 
-E1 implements 18 conformance criteria (C-01 to C-18) covering:
+E1 specifies 18 conformance criteria (C-01 to C-18).
+
+Current verification status: C-01 to C-04 are covered by the integration suite and pass in the owner's integration environment using PostgreSQL 17. Independent external conformance verification has not yet been performed. The remaining criteria are not yet fully implemented or verified.
+
+The criteria cover:
 
 - **C-01 to C-07**: Basic request lifecycle (pending, approval, denial, expiry)
 - **C-08 to C-10**: Concurrency safety, lock handling, rollback behavior
@@ -225,7 +229,7 @@ See `.kiro/steering/invariants.md` for complete invariant descriptions.
 
 This repository contains **new code written with Kiro** (Claude Sonnet 4.5) for the Ghostface project.
 
-An earlier experimental prototype (`ghostface-testbed`, built with Codex in 2021-2022) was used only as a **reference for requirements and test criteria**. **No code was copied** from that prototype or any other project.
+An earlier experimental prototype (`ghostface-testbed`, built with Codex) was used only as a reference for requirements and test criteria. **No code was copied** from that prototype or any other project.
 
 All code in this repository was written specifically for this product by the Kiro builder instance as part of work order GF-01-E1.
 
