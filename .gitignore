@@ -55,3 +55,7 @@ secrets/
 
 # DO NOT IGNORE .kiro - it must be tracked
 # /.kiro is explicitly kept in version control per work order §5.2
+
+# Synthetic secrets are generated at run time and never committed
+synthetic-secrets/
+secrets/

@@ -2,6 +2,8 @@
 Database schema definitions for HAP.
 """
 
+from psycopg import sql
+
 # Schema creation
 CREATE_SCHEMA = """
 CREATE SCHEMA IF NOT EXISTS hap;
@@ -209,3 +211,13 @@ BOOTSTRAP_STATEMENTS = [
     ("GRANT_PERMISSIONS", GRANT_PERMISSIONS),
     ("INSERT_INITIAL_DATA", INSERT_INITIAL_DATA),
 ]
+
+
+def role_password_guc(role: str) -> str:
+    """Return the transaction-local setting name that carries the password of ``role``."""
+    raise NotImplementedError("role_password_guc")
+
+
+def role_setup_statement(role: str) -> sql.Composed:
+    """Return the DO block that creates ``role`` and sets its password if it is new."""
+    raise NotImplementedError("role_setup_statement")

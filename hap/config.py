@@ -153,3 +153,8 @@ def validate_config(config: Config) -> None:
         f"db={config.database.name}, "
         f"ttl={config.request_ttl_seconds}s"
     )
+
+
+def load_startup_config(role: str) -> Config:
+    """Load configuration and check that the secret file of ``role`` is readable."""
+    raise NotImplementedError("load_startup_config")

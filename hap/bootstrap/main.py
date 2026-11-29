@@ -7,6 +7,7 @@ import os
 import sys
 
 import psycopg
+from psycopg import sql
 
 from hap.bootstrap.schema import BOOTSTRAP_STATEMENTS, CREATE_ROLES
 from hap.config import load_config
@@ -111,3 +112,8 @@ def bootstrap() -> int:
         return 1
     finally:
         conn.close()
+
+
+def all_schema_statements() -> list[sql.Composed | sql.SQL]:
+    """Return every schema statement of ``BOOTSTRAP_STATEMENTS`` composed with ``psycopg.sql``."""
+    raise NotImplementedError("all_schema_statements")

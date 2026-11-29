@@ -150,3 +150,8 @@ def execute_command(
     except psycopg.Error as e:
         logger.error(f"Command failed: {command}")
         raise DatabaseError("Command execution failed") from e
+
+
+def connection_params(config: Config, role: str) -> dict[str, Any]:
+    """Return keyword arguments for ``psycopg.connect`` as ``role``."""
+    raise NotImplementedError("connection_params")
