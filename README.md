@@ -11,7 +11,7 @@ This repository implements **E1: Consent Gateway Core (P1)**, the foundational p
 - **Single execution (design goal)**: The approval is consumed in the same database transaction as the effect, under row locks, and a retry of an executed request returns the stored result. Covered by integration tests C-03 and C-04; the concurrent case (C-08) is not yet verified
 - **Approval binding**: An approval row references its request through a composite foreign key over request id, operation and target, so the database refuses an approval for a different target. This is a database constraint, not cryptography. Parameters are not part of the key; the target is derived from them when the request is created
 - **Role-based security**: Separate database roles for executor, agent and observer
-- **Invocation history (partially implemented)**: Reads, creations, executions and replays write insert-only history rows. Rejections raised inside a transaction are not yet reliably recorded, so the history is not yet complete
+- **Invocation history (implemented, not yet verified)**: Creations, reads, executions, replays and rejections write insert-only history rows that are committed with the reply; invocations on unknown requests and invalid inputs go to a separate, capped orphan table. The tests for this are written but have not yet been run in the owner's integration environment
 - **MCP interface**: Standard Model Context Protocol server for agent integration
 
 ## Architecture
