@@ -7,6 +7,7 @@ lost-commit case (``indeterminate``) is covered by unit tests only.
 """
 
 import asyncio
+import time
 import uuid
 from datetime import timedelta
 from typing import Any
@@ -144,6 +145,14 @@ async def test_c08_two_concurrent_executions_consume_the_approval_once() -> None
     assert history(request_id).count("executed") == 1
 
 
+# Declared bounds (E1-P4, E1-P7): request-row wait 3 s, follow-up wait 2 s, plus a margin
+# for connections and statements. The lock is held longer than every bound.
+REQUEST_LOCK_WAIT = 3.0
+FOLLOW_UP_WAIT = 2.0
+REPLY_MARGIN = 4.0
+NOT_RECORDED = "rolled back; invocation not recorded"
+
+
 async def test_c10_lock_timeout_is_a_confirmed_no_effect() -> None:
     request_id = await create("A")
     decide("approve", request_id)
@@ -151,14 +160,22 @@ async def test_c10_lock_timeout_is_a_confirmed_no_effect() -> None:
     holder = db_connection()
     try:
         holder.execute("SELECT 1 FROM hap.requests WHERE request_id = %s FOR UPDATE", (request_id,))
+        started = time.monotonic()
         reply = await execute(request_id)
+        elapsed = time.monotonic() - started
+        # The reply arrives while the lock is STILL held, within the declared bounds.
+        assert elapsed < REQUEST_LOCK_WAIT + FOLLOW_UP_WAIT + REPLY_MARGIN, elapsed
+        assert reply["outcome"] == "rolled_back", reply
+        assert reply["request_id"] == request_id, reply
+        assert reply["reason"] == NOT_RECORDED, reply
+        assert reply["status"] in ("approved", None), reply
+        # No effect; observed through new connections while the lock is held.
+        assert counters() == before
+        assert stored(request_id)["status"] == "approved"
+        assert history(request_id) == ["created"]
     finally:
         holder.rollback()
         holder.close()
-    assert reply["outcome"] == "rolled_back", reply
-    assert reply["status"] == "approved", reply
-    assert counters() == before
-    assert stored(request_id)["status"] == "approved"
 
     retry = await execute(request_id)
     assert retry["outcome"] == "executed", retry

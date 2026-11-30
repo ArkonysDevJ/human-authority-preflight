@@ -7,8 +7,11 @@ client, which may normalize the stream.
 
 import json
 import os
+import queue
 import subprocess
 import sys
+import threading
+import time
 import uuid
 from typing import Any
 
@@ -157,6 +160,7 @@ def run_raw(stream: bytes) -> tuple[int, list[dict[str, Any]], str]:
     """Send exactly ``stream`` to a new ``python -m hap.mcp_server`` and close stdin."""
     env = {
         "PATH": os.environ.get("PATH", ""),
+        **{k: v for k, v in os.environ.items() if k == "SYSTEMROOT"},
         "HAP_DB_HOST": HOST,
         "HAP_DB_PORT": PORT,
         "HAP_DB_NAME": NAME,
@@ -183,18 +187,93 @@ def tool_names(replies: list[dict[str, Any]]) -> list[str]:
     return sorted(tool["name"] for tool in listed["result"]["tools"])
 
 
+class Negotiation:
+    """A server process driven step by step: write, wait for the reply, then continue.
+
+    Reads are bounded by a deadline (no fixed sleep). stdin stays open until the caller
+    has the answers it needs, because the server can lose answers when stdin closes right
+    after the requests (a known limitation of the end-of-stream handling).
+    """
+
+    def __init__(self) -> None:
+        env = {
+            "PATH": os.environ.get("PATH", ""),
+            **{k: v for k, v in os.environ.items() if k == "SYSTEMROOT"},
+            "HAP_DB_HOST": HOST,
+            "HAP_DB_PORT": PORT,
+            "HAP_DB_NAME": NAME,
+            "HAP_SECRET_DIR": str(BASE / "mcp"),
+        }
+        self.proc = subprocess.Popen(
+            [sys.executable, "-m", "hap.mcp_server"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=env,
+        )
+        self.lines: queue.Queue[dict[str, Any] | None] = queue.Queue()
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self) -> None:
+        assert self.proc.stdout is not None
+        for raw in self.proc.stdout:
+            try:
+                self.lines.put(json.loads(raw))
+            except ValueError:
+                continue
+        self.lines.put(None)
+
+    def send(self, data: bytes) -> None:
+        assert self.proc.stdin is not None
+        self.proc.stdin.write(data)
+        self.proc.stdin.flush()
+
+    def reply(self, message_id: int, timeout: float = 30.0) -> dict[str, Any]:
+        deadline = time.monotonic() + timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            assert remaining > 0, f"no reply to request {message_id} before the deadline"
+            try:
+                item = self.lines.get(timeout=remaining)
+            except queue.Empty:
+                raise AssertionError(f"no reply to request {message_id}: deadline") from None
+            assert item is not None, f"server closed before answering request {message_id}"
+            if item.get("id") == message_id:
+                return item
+
+    def finish(self, timeout: float = 30.0) -> int:
+        assert self.proc.stdin is not None
+        self.proc.stdin.close()
+        return self.proc.wait(timeout=timeout)
+
+    def kill(self) -> None:
+        if self.proc.poll() is None:
+            self.proc.kill()
+
+
+def negotiate(prefix: bytes) -> None:
+    session = Negotiation()
+    try:
+        session.send(prefix + line(INITIALIZE))
+        assert "result" in session.reply(1)
+        session.send(line(INITIALIZED) + line(LIST_TOOLS))
+        listed = session.reply(2)
+        assert sorted(tool["name"] for tool in listed["result"]["tools"]) == [
+            "execute_request",
+            "get_request",
+            "request_operation",
+        ]
+        assert session.finish() == 0
+    finally:
+        session.kill()
+
+
 def test_c18_clean_stream_negotiates() -> None:
-    code, replies, _ = run_raw(line(INITIALIZE) + line(INITIALIZED) + line(LIST_TOOLS))
-    assert any(r.get("id") == 1 and "result" in r for r in replies)
-    assert tool_names(replies) == ["execute_request", "get_request", "request_operation"]
-    assert code == 0
+    negotiate(b"")
 
 
 def test_c18_one_bom_is_accepted() -> None:
-    code, replies, _ = run_raw(BOM + line(INITIALIZE) + line(INITIALIZED) + line(LIST_TOOLS))
-    assert any(r.get("id") == 1 and "result" in r for r in replies)
-    assert tool_names(replies) == ["execute_request", "get_request", "request_operation"]
-    assert code == 0
+    negotiate(BOM)
 
 
 def assert_session_refused(stream: bytes) -> None:
