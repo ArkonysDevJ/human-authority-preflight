@@ -8,10 +8,10 @@ This repository implements **E1: Consent Gateway Core (P1)**, the foundational p
 
 - **Request-approval-execute workflow**: Agents request operations, humans approve or deny, agents execute approved requests
 - **Time-bound approvals**: Requests expire after a configurable TTL (default 90 seconds)
-- **Single execution (design goal)**: The approval is consumed in the same database transaction as the effect, under row locks, and a retry of an executed request returns the stored result. Covered by integration tests C-03 and C-04; the concurrent case (C-08) is not yet verified
+- **Single execution (design goal)**: The approval is consumed in the same database transaction as the effect, under row locks, and a retry of an executed request returns the stored result. Covered by integration tests C-03, C-04 and C-08 (two concurrent executions consume the approval once), which pass in the owner's integration environment
 - **Approval binding**: An approval row references its request through a composite foreign key over request id, operation and target, so the database refuses an approval for a different target. This is a database constraint, not cryptography. Parameters are not part of the key; the target is derived from them when the request is created
 - **Role-based security**: Separate database roles for executor, agent, observer and decider
-- **Invocation history (implemented, not yet verified)**: Creations, reads, executions, replays and rejections write insert-only history rows that are committed with the reply; invocations on unknown requests and invalid inputs go to a separate, capped orphan table. The tests for this are written but have not yet been run in the owner's integration environment
+- **Invocation history (partially verified)**: Creations, reads, executions, replays and rejections write insert-only history rows that are committed with the reply; invocations on unknown requests and invalid inputs go to a separate, capped orphan table. The integration tests for rejections, replays and unknown requests pass in the owner's integration environment. Open issue: under contention on a request row, the follow-up transaction that records a rolled-back invocation can wait without bound (see C-10 below)
 - **MCP interface**: Standard Model Context Protocol server for agent integration
 
 ## Architecture
@@ -127,7 +127,7 @@ All configuration is provided through environment variables and secret files, ne
 - `HAP_REQUEST_TTL_SECONDS`: request time-to-live in seconds (default: 90, max: 86400).
 - `HAP_BOOTSTRAP_USER`: database administrator used by bootstrap (default: `postgres`).
 
-If a required variable is missing, the process exits non-zero and the message names it.
+If a required variable is missing, the process exits non-zero and the message names it. Exception: `python -m hap.decide` prints its public reply shape with `reason: "unavailable"` and does not name the missing variable.
 
 ### Secret Files
 
@@ -189,7 +189,27 @@ python -m hap.observe --watch
 
 E1 specifies 18 conformance criteria (C-01 to C-18).
 
-Current verification status: C-01 to C-04 are covered by the integration suite and pass in the owner's integration environment using PostgreSQL 17. Independent external conformance verification has not yet been performed. The remaining criteria are not yet fully implemented or verified.
+Current verification status, in three levels: specified; demonstrated in the owner's environment (N2: the project owner's own runs, independent of the builder); and externally verified by the separate conformance verifier (`hap-conformance`).
+
+This is a development state, not a release.
+
+Demonstrated in the owner's integration environment (PostgreSQL 17, Docker Compose, a fresh database per run, results observed through separate database roles after the producing process exited). The statements below rest on the individual test results. In the runs after E1-P4 the test summaries are complete, but the wrapping procedure ended with a timeout exit code (124) instead of the test result; that instrument issue is still being diagnosed, so those runs are not yet a clean end-to-end execution:
+
+- C-01 to C-04: pending and denied requests have no effect; one approval, exactly one effect; a retry returns the stored result.
+- C-07 and C-09: the deadline is checked on the database clock after the last lock, including when execution waited on a resource lock past the deadline.
+- C-06: a decision after the deadline is rejected. The integration test does not discriminate the exact boundary; the boundary is covered by unit tests and inspection of the SQL only.
+- C-08: two concurrent executions consume the approval once.
+- C-11 and decision custody: actual write attempts show that `hap_decider` can only call `hap.decide_request`, that the gateway executor can no longer create approvals, and that only the executor can write the resource.
+- C-13, C-14, C-17: exactly three tools with closed schemas; undeclared input is rejected with no effect; replies carry no internal diagnostics.
+- C-16 (partial): rejections, replays and invocations on unknown requests are recorded.
+- C-18: one leading BOM is accepted and any other leading bytes end the session, verified with a step-by-step protocol client.
+
+Known open issues (fixes in progress):
+
+- C-10: under contention on a request row, the first wait is bounded (3 s), but the follow-up transaction that records the rolled-back invocation can wait without bound.
+- C-18: one repository test that sends the whole stream at once and closes input immediately fails with a leading BOM; the cause is under investigation.
+
+Not yet demonstrated: C-05, C-12, C-15. External verification by the separate conformance verifier (`hap-conformance`) has not yet been performed.
 
 The criteria cover:
 
@@ -224,11 +244,11 @@ See `.kiro/steering/invariants.md` for complete invariant descriptions.
 
 | Role | Login | Privileges | Verified by tests |
 |------|-------|------------|-------------------|
-| `hap_executor` | yes | Read and update the resource; read, insert and update requests; read and update (consume) approvals, but no insert; insert history and orphan records | Unit tests check the grant text; integration tests that attempt the forbidden writes are written (`tests/integration/test_custody.py`) and have not yet been run in the owner's environment |
-| `hap_decider` | yes | `EXECUTE` on `hap.decide_request(uuid, boolean)` and `USAGE` on the schema; no privilege on any table | Same: grant text in unit tests; attempts by this role on every table are written, not yet run |
-| `hap_agent` | yes | Read-only on requests and history | A privilege-matrix check exists (E1-P1, `tests/support.py`); write attempts are written, not yet run |
+| `hap_executor` | yes | Read and update the resource; read, insert and update requests; read and update (consume) approvals, but no insert; insert history and orphan records | Unit tests check the grant text; integration tests that attempt the forbidden writes (`tests/integration/test_custody.py`) pass in the owner's integration environment |
+| `hap_decider` | yes | `EXECUTE` on `hap.decide_request(uuid, boolean)` and `USAGE` on the schema; no privilege on any table | Grant text in unit tests; attempts by this role on every table fail as expected in the owner's integration environment |
+| `hap_agent` | yes | Read-only on requests and history | Privilege-matrix check (E1-P1, `tests/support.py`) and write attempts on the resource fail as expected in the owner's integration environment |
 | `hap_observer` | yes | Read-only on the resource and history | Same as `hap_agent` |
-| `hap_decision_owner` | no | Owns `hap.decide_request`; can read and update requests and insert approvals only through that function | Grant text in unit tests only |
+| `hap_decision_owner` | no | Owns `hap.decide_request`; can read and update requests and insert approvals only through that function | Grant text in unit tests; the function is exercised through `hap_decider` in the integration tests |
 
 `hap.decide_request` runs with the privileges of `hap_decision_owner`, with a fixed `search_path`. It locks the request, rejects it unless it is pending, rejects it and records `expired` when the database clock is at or past the deadline, and otherwise records an approval bound to the request's id, operation and target. Altering the function owner requires a superuser, so bootstrap is run by the database administrator; that is one of the declared exceptions above.
 
@@ -242,7 +262,7 @@ All code in this repository was written specifically for this product by the Kir
 
 E1-P1 and later packages use Claude Sonnet 5.5.
 
-The Núcleo authored commit `1071c55` (documentation only).
+The Núcleo authored commit `1071c55` and the commit that updates this README after `c422c4e` (both documentation only).
 
 ## License
 
