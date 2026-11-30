@@ -44,18 +44,22 @@ def _follow_up(config: Config, request_id: str | None) -> tuple[bool, str | None
     """
     Record a rolled-back invocation in a new transaction and read the current status.
 
-    Returns ``(recorded, status)``. A failure here is visible in the reply, never silent.
+    The write is bounded (``FOLLOW_UP_LOCK_TIMEOUT_MS``). Returns ``(recorded, status)``.
+    When the record fails for any reason, ``recorded`` is False and ``status`` is what the
+    follow-up read before the failure, or None; a failure here never changes the outcome
+    of the confirmed rollback and is visible in the reply reason, never silent.
     """
     if request_id is None:
         return False, None
+    observed: dict[str, str | None] = {"status": None}
     try:
         with get_connection(config, "hap_executor") as conn:
             with transaction(conn):
-                status = record_rollback(conn, request_id)
+                status = record_rollback(conn, request_id, observed)
         return True, status
     except Exception as e:
         logger.error("Follow-up record failed (%s)", type(e).__name__)
-        return False, None
+        return False, observed["status"]
 
 
 def _failure(

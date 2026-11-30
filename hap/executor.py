@@ -35,6 +35,8 @@ logger = logging.getLogger(__name__)
 # longer so that a lock held past the deadline is still decided by the deadline check.
 REQUEST_LOCK_TIMEOUT_MS = 3000
 EFFECT_LOCK_TIMEOUT_MS = 30000
+# The follow-up record after a rollback waits at most this long for a row lock (E1-P7).
+FOLLOW_UP_LOCK_TIMEOUT_MS = 2000
 
 
 def _set_lock_timeout(conn: Connection[dict[str, Any]], milliseconds: int) -> None:
@@ -98,15 +100,24 @@ def _reject(
     return _reply(request, Outcome.REJECTED, reason)
 
 
-def record_rollback(conn: Connection[dict[str, Any]], request_id: str) -> str | None:
+def record_rollback(
+    conn: Connection[dict[str, Any]], request_id: str, observed: dict[str, str | None]
+) -> str | None:
     """
     Record, in a new transaction, an invocation whose own transaction was rolled back.
 
+    The first statement sets a transaction-local lock bound, so a write that must wait for
+    a row lock (the history insert takes ``FOR KEY SHARE`` on the request row through the
+    foreign key) cannot wait without limit. The status read before the write is stored in
+    ``observed`` so the caller can report it even if the write fails.
+
     Returns the status the request currently has (None when it does not exist).
     """
+    _set_lock_timeout(conn, FOLLOW_UP_LOCK_TIMEOUT_MS)
     rows = execute_query(
         conn, "SELECT status, operation FROM hap.requests WHERE request_id = %s", (request_id,)
     )
+    observed["status"] = str(rows[0]["status"]) if rows else None
     if not rows:
         execute_command(
             conn,
