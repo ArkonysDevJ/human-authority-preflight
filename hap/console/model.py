@@ -1,5 +1,6 @@
 """Pure console model: rows, snapshot, ordering, time left, and the two seams of the app."""
 
+import math
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol
@@ -61,9 +62,19 @@ def short_id(request_id: str) -> str:
 
 def order_requests(rows: list[RequestRow]) -> list[RequestRow]:
     """Pending first, then the rest by ``created_at`` descending; at most ``MAX_ROWS``."""
-    return list(rows)
+    pending = [r for r in rows if r.status == "pending"]
+    rest = [r for r in rows if r.status != "pending"]
+    pending.sort(key=lambda r: r.created_at, reverse=True)
+    rest.sort(key=lambda r: r.created_at, reverse=True)
+    return (pending + rest)[:MAX_ROWS]
 
 
 def time_left(row: RequestRow, db_now: datetime) -> str:
     """Time until ``expires_at`` on the database clock, while a request can still be acted on."""
-    return "?"
+    if row.status not in ("pending", "approved"):
+        return "-"
+    remaining = (row.expires_at - db_now).total_seconds()
+    if remaining <= 0:
+        return "expired"
+    seconds = math.ceil(remaining)
+    return f"{seconds // 60:02d}:{seconds % 60:02d}"

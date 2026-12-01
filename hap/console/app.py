@@ -1,14 +1,61 @@
-"""The console app (Textual). It reads through ConsoleData and decides through DecisionRunner."""
+"""The console app (Textual). It reads through ConsoleData and decides through DecisionRunner.
 
+Nothing here touches the database, a child process or the host clock: time left is computed
+from the database clock of the last snapshot. Errors from either seam are shown as
+``unavailable`` and logged by exception class only, never by message.
+"""
+
+import asyncio
+import json
+import logging
+from datetime import UTC, datetime
+from typing import Any
+
+from rich.text import Text
+from textual import events
 from textual.app import App, ComposeResult
 from textual.widgets import DataTable, Static
 
-from hap.console.model import ConsoleData, DecisionRunner
+from hap.console.model import (
+    ConsoleData,
+    Decision,
+    DecisionRunner,
+    HistoryRow,
+    RequestRow,
+    order_requests,
+    short_id,
+    time_left,
+)
+
+logger = logging.getLogger(__name__)
 
 TITLE = "Ghostface · Human Authority Preflight"
+HELP = "↑↓ select   a approve   d deny   r refresh   q quit   (y confirms)"
+COLUMNS = ("Id", "Operation", "Params", "Target", "Status", "Left", "Last outcome")
+UNAVAILABLE = "unavailable"
+
+
+def _compact(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), default=str)
+
+
+def _utc(moment: datetime) -> str:
+    if moment.tzinfo is not None:
+        moment = moment.astimezone(UTC)
+    return f"{moment:%Y-%m-%d %H:%M:%S} UTC"
 
 
 class ConsoleApp(App[None]):
+    """The human console: a request table, a detail pane and a one-key decision."""
+
+    CSS = """
+    #header { height: 1; background: $primary; color: $text; padding: 0 1; }
+    #requests { height: 1fr; }
+    #detail { height: 10; border: round $primary; padding: 0 1; }
+    #status { height: 1; padding: 0 1; }
+    #help { height: 1; color: $text-muted; padding: 0 1; }
+    """
+
     def __init__(
         self, data: ConsoleData, runner: DecisionRunner, refresh_interval: float = 1.0
     ) -> None:
@@ -16,23 +63,172 @@ class ConsoleApp(App[None]):
         self._data = data
         self._runner = runner
         self._interval = refresh_interval
+        self._rows: list[RequestRow] = []
+        self._db_now: datetime | None = None
+        self._table_data: list[tuple[str, ...]] = []
+        self._header_text = TITLE
+        self._detail_text = ""
+        self._awaiting: tuple[str, str] | None = None
+        self._refreshing = False
         self.status_text = ""
 
+    # -- layout ----------------------------------------------------------------------------
+
     def compose(self) -> ComposeResult:
-        yield Static(TITLE, id="header")
-        yield DataTable(id="requests")
-        yield Static("", id="detail")
-        yield Static("", id="status")
+        yield Static(self._header_text, id="header", markup=False)
+        yield DataTable(id="requests", cursor_type="row", zebra_stripes=True)
+        yield Static("", id="detail", markup=False)
+        yield Static("", id="status", markup=False)
+        yield Static(HELP, id="help", markup=False)
 
-    async def refresh_data(self) -> None:
-        return None
+    async def on_mount(self) -> None:
+        table = self.query_one(DataTable)
+        table.add_columns(*COLUMNS)
+        table.focus()
+        await self.refresh_data()
+        self.set_interval(self._interval, self.refresh_data)
 
-    def table_rows(self) -> list[tuple[str, ...]]:
-        return []
+    # -- reading ---------------------------------------------------------------------------
 
     @property
     def selected_request_id(self) -> str | None:
+        row = self.query_one(DataTable).cursor_row
+        if 0 <= row < len(self._rows):
+            return self._rows[row].request_id
         return None
 
+    def table_rows(self) -> list[tuple[str, ...]]:
+        return list(self._table_data)
+
     def visible_text(self) -> str:
-        return TITLE
+        """Every text the screen shows, for tests: header, table, detail and status bar."""
+        table = "\n".join("  ".join(cells) for cells in self._table_data)
+        return "\n".join([self._header_text, table, self._detail_text, self.status_text])
+
+    def _set_status(self, text: str) -> None:
+        self.status_text = text
+        self.query_one("#status", Static).update(text)
+
+    async def refresh_data(self) -> None:
+        """Read a snapshot (blocking calls run in a thread) and redraw."""
+        if self._refreshing:
+            return
+        self._refreshing = True
+        try:
+            try:
+                snapshot = await asyncio.to_thread(self._data.snapshot)
+            except Exception as e:
+                logger.error("Read failed (%s)", type(e).__name__)
+                self._set_status(UNAVAILABLE)
+                return
+            self._apply(snapshot.db_now, snapshot.counters, snapshot.requests)
+            await self._update_detail()
+        finally:
+            self._refreshing = False
+
+    def _apply(self, db_now: datetime, counters: dict[str, int], rows: list[RequestRow]) -> None:
+        previous = self.selected_request_id
+        self._db_now = db_now
+        self._rows = order_requests(rows)
+        self._header_text = (
+            f"{TITLE}   DB clock {_utc(db_now)}   "
+            f"A={counters.get('A', 0)} B={counters.get('B', 0)}"
+        )
+        self.query_one("#header", Static).update(self._header_text)
+        self._table_data = [
+            (
+                short_id(r.request_id),
+                r.operation,
+                _compact(r.params),
+                r.target,
+                r.status,
+                time_left(r, db_now),
+                r.outcome,
+            )
+            for r in self._rows
+        ]
+        table = self.query_one(DataTable)
+        table.clear()
+        for r, cells in zip(self._rows, self._table_data, strict=True):
+            table.add_row(*(Text(c) for c in cells), key=r.request_id)
+        if previous is not None:
+            for index, r in enumerate(self._rows):
+                if r.request_id == previous:
+                    table.move_cursor(row=index)
+                    break
+
+    async def _update_detail(self) -> None:
+        request_id = self.selected_request_id
+        row = next((r for r in self._rows if r.request_id == request_id), None)
+        if row is None:
+            self._detail_text = "No request selected."
+        else:
+            history: list[HistoryRow] = []
+            try:
+                history = await asyncio.to_thread(self._data.history, row.request_id)
+            except Exception as e:
+                logger.error("History read failed (%s)", type(e).__name__)
+            lines = [
+                f"Request {row.request_id}",
+                f"{row.operation} on {row.target}   status: {row.status}",
+                f"Params: {_compact(row.params)}",
+                f"Result: {_compact(row.result) if row.result is not None else '-'}",
+                "History:",
+                *(
+                    f"  #{h.history_id} {_utc(h.invoked_at)} {h.operation} {h.outcome}"
+                    for h in history
+                ),
+            ]
+            self._detail_text = "\n".join(lines)
+        self.query_one("#detail", Static).update(self._detail_text)
+
+    async def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
+        await self._update_detail()
+
+    # -- keys ------------------------------------------------------------------------------
+
+    async def on_key(self, event: events.Key) -> None:
+        key = event.key
+        if self._awaiting is not None:
+            action, request_id = self._awaiting
+            self._awaiting = None
+            event.stop()
+            event.prevent_default()
+            if key == "y":
+                await self._decide(action, request_id)
+            else:
+                self._set_status("Cancelled")
+            return
+        if key in ("a", "d"):
+            event.stop()
+            self._ask(key)
+        elif key == "r":
+            event.stop()
+            await self.refresh_data()
+        elif key == "q":
+            event.stop()
+            self.exit()
+
+    def _ask(self, key: str) -> None:
+        action = "approve" if key == "a" else "deny"
+        request_id = self.selected_request_id
+        row = next((r for r in self._rows if r.request_id == request_id), None)
+        if row is None:
+            self._set_status("No request selected")
+        elif row.status != "pending":
+            self._set_status(f"Not pending ({row.status}): nothing to {action}")
+        else:
+            self._awaiting = (action, row.request_id)
+            self._set_status(
+                f"{action.capitalize()} {short_id(row.request_id)}? Press y to confirm; "
+                "any other key cancels"
+            )
+
+    async def _decide(self, action: str, request_id: str) -> None:
+        try:
+            decision = await self._runner.decide(action, request_id)
+        except Exception as e:
+            logger.error("Decision failed (%s)", type(e).__name__)
+            decision = Decision(False, UNAVAILABLE)
+        self._set_status(f"{action} {short_id(request_id)}: {decision.text}")
+        await self.refresh_data()
