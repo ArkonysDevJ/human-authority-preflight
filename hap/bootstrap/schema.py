@@ -310,6 +310,14 @@ def owner_role_statement() -> sql.Composed:
     ).format(role=sql.Literal(OWNER_ROLE))
 
 
-# Option V (E2 console): a read-only login role. Stub until implemented.
+# Option V (E2 console): a read-only login role for the human console. It is created only when
+# its secret file exists, so the four-role bootstrap of E1 is unchanged. It can read three tables
+# and nothing else: no write, no function, no hap.approvals, nothing for PUBLIC (DN-41).
 VIEWER_ROLE = "hap_viewer"
-VIEWER_GRANTS: tuple[str, ...] = ()
+
+VIEWER_GRANTS: tuple[str, ...] = (
+    "GRANT USAGE ON SCHEMA hap TO hap_viewer;",
+    "GRANT SELECT ON hap.requests TO hap_viewer;",
+    "GRANT SELECT ON hap.resource TO hap_viewer;",
+    "GRANT SELECT ON hap.invocation_history TO hap_viewer;",
+)

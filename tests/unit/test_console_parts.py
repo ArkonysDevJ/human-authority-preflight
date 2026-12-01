@@ -1,6 +1,7 @@
 """N1: model helpers, role refusal, decision runner and read-only data access. No database."""
 
 import json
+import os
 import sys
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -254,7 +255,12 @@ def test_child_env_has_only_the_decision_service_settings() -> None:
 async def test_runner_runs_hap_decide_as_a_child_and_maps_its_reply(tmp_path: Path) -> None:
     # The decide secret directory is empty, so the real child cannot start its configuration:
     # it must answer on stderr with the public shape and reason "unavailable". No database is used.
-    env = {"PATH": "", "HAP_DB_HOST": "127.0.0.1", "HAP_DB_PORT": "1", "HAP_DB_NAME": "x"}
+    env = {
+        **{k: v for k, v in os.environ.items() if k in ("PATH", "SYSTEMROOT")},
+        "HAP_DB_HOST": "127.0.0.1",
+        "HAP_DB_PORT": "1",
+        "HAP_DB_NAME": "x",
+    }
     runner = SubprocessDecisionRunner(str(tmp_path), env)
     decision = await runner.decide("approve", "3f2b8c1e-5a47-4d9e-9b6a-0c1d2e3f4a5b")
     assert decision == Decision(False, "unavailable")

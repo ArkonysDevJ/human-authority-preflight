@@ -13,6 +13,8 @@ from psycopg import sql
 from hap.bootstrap.schema import (
     BOOTSTRAP_STATEMENTS,
     LOGIN_ROLES,
+    VIEWER_GRANTS,
+    VIEWER_ROLE,
     owner_role_statement,
     role_password_guc,
     role_setup_statement,
@@ -34,6 +36,13 @@ def _read_passwords(secret_dir: Path, admin_user: str) -> dict[str, str]:
     return {name: load_password(secret_dir, name) for name in (admin_user, *LOGIN_ROLES)}
 
 
+def _read_viewer_password(secret_dir: Path) -> str | None:
+    """Option V: the password of ``hap_viewer``, or None when its secret file does not exist."""
+    if not (secret_dir / VIEWER_ROLE).exists():
+        return None
+    return load_password(secret_dir, VIEWER_ROLE)
+
+
 def bootstrap() -> int:
     """
     Bootstrap HAP database schema, roles and permissions in one transaction.
@@ -48,6 +57,7 @@ def bootstrap() -> int:
         config = load_config()
         admin_user = os.environ.get("HAP_BOOTSTRAP_USER") or DEFAULT_BOOTSTRAP_USER
         passwords = _read_passwords(config.database.secret_dir, admin_user)
+        viewer_password = _read_viewer_password(config.database.secret_dir)
     except ValueError as e:
         print(f"Configuration error: {e}", file=sys.stderr)
         return 1
@@ -75,13 +85,24 @@ def bootstrap() -> int:
             cur.execute(owner_role_statement())
             for role in LOGIN_ROLES:
                 cur.execute(role_setup_statement(role))
+            if viewer_password is not None:
+                cur.execute(
+                    "SELECT set_config(%s, %s, true)",
+                    (role_password_guc(VIEWER_ROLE), viewer_password),
+                )
+                cur.execute(role_setup_statement(VIEWER_ROLE))
 
             names = [name for name, _ in BOOTSTRAP_STATEMENTS]
             for name, statement in zip(names, all_schema_statements(), strict=True):
                 logger.info("Executing %s...", name)
                 cur.execute(statement)
+            if viewer_password is not None:
+                for grant in VIEWER_GRANTS:
+                    cur.execute(sql.SQL(grant))
 
         conn.commit()
+        if viewer_password is None:
+            print(f"{VIEWER_ROLE}: no secret file; role not created (the console cannot connect)")
         print("Bootstrap completed successfully")
         return 0
 
