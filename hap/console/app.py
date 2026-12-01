@@ -14,8 +14,10 @@ from typing import Any
 from rich.text import Text
 from textual import events
 from textual.app import App, ComposeResult
+from textual.containers import Horizontal
 from textual.widgets import DataTable, Static
 
+from hap.console.ghost import MIN_WIDTH, ghost_art
 from hap.console.model import (
     ConsoleData,
     Decision,
@@ -50,7 +52,9 @@ class ConsoleApp(App[None]):
 
     CSS = """
     #header { height: 1; background: $primary; color: $text; padding: 0 1; }
-    #requests { height: 1fr; }
+    #main { height: 1fr; }
+    #requests { width: 1fr; height: 1fr; }
+    #ghost { width: 20; height: 1fr; padding: 0 1; color: $text-muted; }
     #detail { height: 10; border: round $primary; padding: 0 1; }
     #status { height: 1; padding: 0 1; }
     #help { height: 1; color: $text-muted; padding: 0 1; }
@@ -71,12 +75,15 @@ class ConsoleApp(App[None]):
         self._awaiting: tuple[str, str] | None = None
         self._refreshing = False
         self.status_text = ""
+        self.ghost_text = ghost_art(None)
 
     # -- layout ----------------------------------------------------------------------------
 
     def compose(self) -> ComposeResult:
         yield Static(self._header_text, id="header", markup=False)
-        yield DataTable(id="requests", cursor_type="row", zebra_stripes=True)
+        with Horizontal(id="main"):
+            yield DataTable(id="requests", cursor_type="row", zebra_stripes=True)
+            yield Static(self.ghost_text, id="ghost", markup=False)
         yield Static("", id="detail", markup=False)
         yield Static("", id="status", markup=False)
         yield Static(HELP, id="help", markup=False)
@@ -85,8 +92,16 @@ class ConsoleApp(App[None]):
         table = self.query_one(DataTable)
         table.add_columns(*COLUMNS)
         table.focus()
+        self._place_ghost(self.size.width)
         await self.refresh_data()
         self.set_interval(self._interval, self.refresh_data)
+
+    def _place_ghost(self, width: int) -> None:
+        """The ghost is decoration: it disappears when the terminal is narrower than MIN_WIDTH."""
+        self.query_one("#ghost", Static).display = width >= MIN_WIDTH
+
+    def on_resize(self, event: events.Resize) -> None:
+        self._place_ghost(event.size.width)
 
     # -- reading ---------------------------------------------------------------------------
 
@@ -181,6 +196,8 @@ class ConsoleApp(App[None]):
             ]
             self._detail_text = "\n".join(lines)
         self.query_one("#detail", Static).update(self._detail_text)
+        self.ghost_text = ghost_art(row.status if row is not None else None)
+        self.query_one("#ghost", Static).update(self.ghost_text)
 
     async def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
         await self._update_detail()
