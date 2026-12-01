@@ -85,3 +85,13 @@ The import sequence number is that of the `tool_result`. The last line is `CHECK
 - Idempotency lookup reads TEAR tables directly because TEAR has no public read API for rows. The query is TEAR's own `LOAD_EVENTS_SQL`, in a read-only transaction.
 - `check` treats TEAR exit code 2 (input unavailable) as a failed check, since the package is not usable.
 - `chain.json` creation by `import` is an addition to the CLI of the order. It keeps the flags of §5 unchanged and uses environment variables only for creation.
+
+## Amendment GF-02-TB1-P2: provisioning (design)
+
+Seam. The flows move to `src/flows.ts` (no TEAR runtime import that needs `fs-ext`, so N1 can load it). They take a `TearOps` object whose members have the signatures of the real calls: `provisionSchema(pg: ClientConfig): Promise<void>`, `provisionNamespace(root, chainId): string`, `findImport`, `appendImport` (`Interceptor.start`, `callTool`, `writer.close()` in `finally`), `sealChain` and `buildPackage`. `src/tear-ops.ts` holds the real implementation and is the only place that imports TEAR's writer, interceptor and namespace modules. `import.ts` and `seal.ts` stay as thin entry points that pass the real ops.
+
+Import order for a new chain: `ensureChainConfig` reports `created`; if true, `ops.provisionSchema({})`, `ops.provisionNamespace(checkpointsRoot, chainId)`, print `provisioned chain_id=<id>`; then the lookup and the append. If `chain.json` existed, no provisioning member is called.
+
+Errors. `TearError` is reported as `error: TEAR refused the operation (<code>)` with exit 3 (exit 2 for the two pepper codes). An error carrying a five-character SQLSTATE is reported as `error: TEAR database error (<sqlstate>)`, exit 3. The lookup no longer maps `42P01` to an empty chain.
+
+Known edge, declared. If the process dies after `chain.json` is written and before provisioning completes, the next run sees an existing `chain.json` and does not provision (R-P2). The operator then gets `NAMESPACE_NOT_PROVISIONED` or a missing-table error and must start again with a new `chain.json`. This follows the order: provisioning is never inferred from a missing namespace.

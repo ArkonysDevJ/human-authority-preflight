@@ -70,3 +70,16 @@ It does not claim that every HAP effect is recorded live (option C, out of scope
 ## Documentation
 
 - R-D1. `bridge/README.md` states what is prior work (TEAR) and what is new, the claim above, and the limits of order §7: import after the fact, approval row absent, anchored prefix only (TEAR T3b, T6b), ephemeral pepper per run, Linux on ext4 only.
+
+## Amendment GF-02-TB1-P2: explicit TEAR provisioning (order 66c, 01/12/2026)
+
+Finding: the N2 diagnostic failed TB1-R1 to R6 with `NAMESPACE_NOT_PROVISIONED` and the TEAR database had no tables. TEAR provisions in a separate, explicit step (`provisionSchema` in `src/db/schema.ts`, `provisionNamespace` in `src/fs/namespace.ts`); the writer and recoverer never create them. Order 66 did not state this step. It is an omission of that order, not a deviation.
+
+- R-P1. When `import` creates `chain.json`, it provisions the new chain once, in this order: write `chain.json`; `provisionSchema` with TEAR's PostgreSQL config; `provisionNamespace(checkpointsRoot, chainId)`; only then `Interceptor.start`. Both TEAR functions are called through TEAR's own modules and are not reimplemented.
+- R-P2. When `chain.json` already exists, nothing is provisioned. A missing namespace surfaces TEAR's `NAMESPACE_NOT_PROVISIONED` as an error (exit 3, with the code). A lost or deleted namespace is never silently recreated (TEAR Blueprint section 5.1).
+- R-P3. A missing TEAR schema is not an empty chain. The `42P01` path of the idempotency lookup is removed. For an existing chain a missing table is an error (exit 3, with the SQLSTATE), never `absent`.
+- R-P4. `seal` never provisions.
+- R-P5. `import` prints `provisioned chain_id=<id>` when it provisions.
+- R-P6. README and spec describe who provisions, when, and why an existing chain is never re-provisioned.
+- R-P7. N1 with fakes injected at the boundary the real functions use: order of calls and the `provisioned` line; no provisioning for an existing `chain.json`; `NAMESPACE_NOT_PROVISIONED` from start on an existing chain gives exit 3 with the code; `seal` calls no provisioning; `42P01` from the lookup on an existing chain is exit 3, not `absent`.
+- R-P8. N2 TB1-R5 must show that the first import died because of the test hook: the process was ended by `SIGKILL`, not only a non-zero exit code. After R1 to R7 TEAR's database holds 6 chains and 7 `tool_call`/`tool_result` pairs (R1 to R5 one pair each, R6 two, R7 none).

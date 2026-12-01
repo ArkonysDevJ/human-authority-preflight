@@ -16,3 +16,11 @@ Commit order: spec, failing tests (tag `tb1-red`), implementation, task marks (t
 - [x] 8. `import.ts`, `seal.ts`, `check.ts` (verified by N2 only)
 - [x] 9. `bridge/README.md` with the claim and the limits of order §7
 - [x] 10. `tsc` clean, N1 green, tag `tb1-close`, bundle to `HapOutbox`
+
+## GF-02-TB1-P2 (order 66c)
+
+- [ ] P2.1 Spec amendment (requirements, design, tasks)
+- [ ] P2.2 RED: flows/tear-ops seam with the old behavior, N1 tests for R-P1..R-P4 and R-P7, N2 R5 signal assertion (tag `tb1-p2-red`)
+- [ ] P2.3 GREEN: provision on first import only, no `42P01`-as-empty, `provisioned` line
+- [ ] P2.4 README and spec describe the step
+- [ ] P2.5 `tsc` clean, N1 green, tag `tb1-p2-close`, bundle from `tb1-close` to `tb1-p2-close` in HapOutbox
