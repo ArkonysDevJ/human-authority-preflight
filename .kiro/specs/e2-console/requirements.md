@@ -1,0 +1,46 @@
+# Requirements: GF-01-E2-TUI, the human console
+
+Source: work order GF-01-E2-TUI v1 (01/12/2026). Authority: DN-74. Governs together with 33, 48, 53, 54 and the steering. Read-access option **V** (new login role `hap_viewer`). Starting point: `main` at `tb1-p2-close` (`0bd25f4`), by the Núcleo's instruction; `bridge/` is not touched.
+
+## Purpose
+
+A terminal UI for the person who holds authority: see what agents ask for, decide with one key. It replaces E2 "Sepulturero" (DN-74). It adds no new way to decide: the only path is still `hap.decide_request` through `hap_decider`.
+
+## Requirements
+
+### Console (`python -m hap.console`, Textual, pinned exactly)
+
+- R-1. Header: "Ghostface · Human Authority Preflight", the database clock and counters A and B.
+- R-2. Request table: short id, operation, params, target, status, time left until `expires_at` on the database clock, last outcome. Pending first, then the rest by `created_at` descending. At most 50 rows.
+- R-3. Detail pane for the selected request: full id, params, result and its invocation history in order.
+- R-4. Status bar: the result of the last decision using the `reason` of the public reply shape (the outcome when there is no reason). Never raw errors, paths or environment values.
+- R-5. Keys: up and down select; `a` approve; `d` deny; `r` refresh; `q` quit. Approve and deny ask for one confirmation keystroke (`y`); any other key cancels. They act only on a pending request; on any other status nothing happens and the status bar says so.
+- R-6. The view refreshes every second. Time is always computed from the database clock (`clock_timestamp()`), never the host clock.
+- R-7. `textual` is pinned in `pyproject.toml`; the README dependency table records its licence (MIT).
+
+### Decisions
+
+- R-8. The console never writes to the database and never connects as `hap_decider`. It runs `python -m hap.decide approve|deny <id>` as a child process with the decision service's environment (`HAP_SECRET_DIR` is the value of `HAP_DECIDE_SECRET_DIR`). It parses the public reply from stdout (exit 0) or stderr (exit 1) and shows the `reason`. A malformed or failed child shows `unavailable` and no internal text.
+
+### Read access (option V)
+
+- R-9. New login role `hap_viewer`: `SELECT` on `hap.requests`, `hap.resource` and `hap.invocation_history`, `USAGE` on schema `hap`, nothing else (no write, no function, no `hap.approvals`). `PUBLIC` still has nothing (DN-41).
+- R-10. Bootstrap creates it idempotently, in the same transaction and with the same convention as the other roles (secret file `hap_viewer`). Compatibility: the four-role bootstrap contract of E1 is unchanged, so the secret file of `hap_viewer` is optional for bootstrap. When it is present the role and its grants are created; when it is absent bootstrap prints one line saying the viewer role was not created. The console cannot start without the role.
+- R-11. The console connects with one read-only role in a read-only transaction. It refuses to start when configured with `hap_executor`, `hap_decider` or the bootstrap user.
+- R-12. The README role table and the integration privilege checks include `hap_viewer`.
+
+### Demo
+
+- R-13. `scripts/demo_agent.py`: uses only the public MCP tools. It creates three requests (two on A, one on B), waits until each is decided or expired, executes the approved ones and prints each reply. It reads its connection from the same environment as the MCP server.
+- R-14. Compose services `console` (own secret directory with only the read role, plus read-only `decide/`; interactive) and `demo-agent` (MCP secret directory only).
+- R-15. README "Quickstart (demo)", with the extended secrets snippet and a note on pointing Kiro's own MCP client at `python -m hap.mcp_server`. No MCP server is configured in this workspace.
+
+### Tests
+
+- R-16. N1: Textual `Pilot`, headless, against a fake data source and a fake decision runner. RED first, failing for the stated reason. Cases: pending first; time left from the injected database clock; `a`,`y` and `d`,`y` call the runner with `approve <id>` and `deny <id>`; `a` on a non-pending request does nothing and says so; `a` then a key other than `y` does nothing; a reply with `reason` is shown, a malformed or failed child shows `unavailable`; a password from the secret file never appears in a rendered screen or log; refusal of `hap_executor`, `hap_decider` and the bootstrap user; `demo_agent.py` argument handling and reply parsing with a fake MCP session.
+- R-17. N2 in `tests/integration/test_console.py` (written, not run here): create through MCP, drive the console with `Pilot` against the real database, approve, check from a new connection (`hap_agent`) that the request is approved, execute through MCP, check exactly +1 on the counter (`hap_observer`). Also deny, refusal to act on an expired request, and `hap_viewer` privilege tests (every write fails, `SELECT` on `hap.approvals` fails, `EXECUTE` on `hap.decide_request` fails).
+- R-18. All 255 existing tests still pass, none deselected or skipped.
+
+## Out of scope
+
+TEAR and the bridge in the console; a web UI; authentication of the human beyond `hap.decide`; E2 "Sepulturero"; any change to the MCP tools or the reply shape.
