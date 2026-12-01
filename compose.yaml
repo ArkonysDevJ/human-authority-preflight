@@ -2,10 +2,12 @@
 # with no extension, and hold that role's password.
 #
 #   ${HAP_SECRETS_BASE}/db/postgres
-#   ${HAP_SECRETS_BASE}/bootstrap/{postgres,hap_executor,hap_agent,hap_observer}
+#   ${HAP_SECRETS_BASE}/bootstrap/{postgres,hap_executor,hap_agent,hap_observer,hap_decider,hap_viewer}
 #   ${HAP_SECRETS_BASE}/mcp/hap_executor
 #   ${HAP_SECRETS_BASE}/observe/hap_observer
-#   ${HAP_SECRETS_BASE}/tests/{hap_executor,hap_agent,hap_observer}
+#   ${HAP_SECRETS_BASE}/decide/hap_decider
+#   ${HAP_SECRETS_BASE}/console/hap_viewer      (only the read role of the console)
+#   ${HAP_SECRETS_BASE}/tests/{hap_executor,hap_agent,hap_observer,hap_decider}
 #
 # The synthetic-password suite lives in compose.synthetic.yaml and needs only HAP_SYNTH_BASE.
 
@@ -17,6 +19,7 @@ x-image: &image
     COPY pyproject.toml README.md ./
     COPY hap hap/
     COPY tests tests/
+    COPY scripts scripts/
     RUN pip install --no-cache-dir -e ".[dev]"
 
 services:
@@ -68,12 +71,57 @@ services:
       - ${HAP_SECRETS_BASE}/mcp:/run/hap-secrets/mcp:ro
       - ${HAP_SECRETS_BASE}/decide:/run/hap-secrets/decide:ro
       - ${HAP_SECRETS_BASE}/observe:/run/hap-secrets/observe:ro
+      - ${HAP_SECRETS_BASE}/console:/run/hap-secrets/console:ro
     depends_on:
       bootstrap:
         condition: service_completed_successfully
     networks:
       - hap_network
     command: python -m pytest tests/integration -v
+
+  # The human console (E2). It reads as hap_viewer and decides by running
+  # `python -m hap.decide` as a child process with the decision service's own secret
+  # directory (read-only mount). Run it interactively: docker compose run --rm console
+  console:
+    build: *image
+    environment:
+      HAP_DB_HOST: db
+      HAP_DB_PORT: "5432"
+      HAP_DB_NAME: hap
+      HAP_SECRET_DIR: /run/hap-secrets/console
+      HAP_DECIDE_SECRET_DIR: /run/hap-secrets/decide
+      TERM: xterm-256color
+    volumes:
+      - ${HAP_SECRETS_BASE}/console:/run/hap-secrets/console:ro
+      - ${HAP_SECRETS_BASE}/decide:/run/hap-secrets/decide:ro
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+    networks:
+      - hap_network
+    stdin_open: true
+    tty: true
+    command: python -m hap.console
+
+  # A scripted agent that uses only the public MCP tools. It starts python -m
+  # hap.mcp_server itself and sees only the MCP secret directory.
+  # Run it: docker compose run --rm demo-agent
+  demo-agent:
+    build: *image
+    environment:
+      HAP_DB_HOST: db
+      HAP_DB_PORT: "5432"
+      HAP_DB_NAME: hap
+      HAP_SECRET_DIR: /run/hap-secrets/mcp
+      HAP_REQUEST_TTL_SECONDS: "90"
+    volumes:
+      - ${HAP_SECRETS_BASE}/mcp:/run/hap-secrets/mcp:ro
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+    networks:
+      - hap_network
+    command: python scripts/demo_agent.py
 
 networks:
   hap_network:

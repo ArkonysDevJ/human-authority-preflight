@@ -21,6 +21,7 @@ The design uses three separate processes with separate database roles. They are 
 1. **MCP Server** (`hap.mcp_server`) — Agent-facing interface (read-only on approvals)
 2. **Decision CLI** (`hap.decide`) — Human-facing approval/denial interface (never exposed to agents)
 3. **Observer** (`hap.observe`) — Read-only monitoring interface
+4. **Console** (`hap.console`) - Terminal UI for the human: reads as `hap_viewer`, decides through the `hap.decide` child process
 
 All state is stored in PostgreSQL with role-based access control enforcing security at the data layer.
 
@@ -44,6 +45,25 @@ source venv/bin/activate  # On Windows: venv\Scripts\activate
 # Install package with development dependencies
 pip install -e ".[dev]"
 ```
+
+## Quickstart (demo)
+
+Two terminals show the whole flow: an agent asks, a human decides with one key, the agent executes. The console is a terminal UI (`python -m hap.console`, built with Textual). It reads with the read-only role `hap_viewer` and decides only by running `python -m hap.decide` as a child process, so the only path to a decision is still `hap.decide_request` through `hap_decider`.
+
+First generate the secrets (the snippet in "1. Secrets" below also creates the `console/` directory and the `hap_viewer` password). Then:
+
+```bash
+docker compose up -d db
+docker compose run --rm bootstrap
+docker compose run --rm console        # terminal 1
+docker compose run --rm demo-agent     # terminal 2
+```
+
+In terminal 1 the three requests of the demo agent appear as pending. Select one with the arrow keys, press `a` (approve) or `d` (deny), then `y` to confirm. `r` refreshes and `q` quits. The view refreshes every second and the time left is read from the database clock. The demo agent waits for the decisions, executes the approved requests and prints each reply.
+
+**Kiro as the governed agent.** To let Kiro itself be the agent, point Kiro's MCP client at `python -m hap.mcp_server` with the environment of the MCP server (`HAP_DB_HOST`, `HAP_DB_PORT`, `HAP_DB_NAME`, and `HAP_SECRET_DIR` pointing to a directory that holds only `hap_executor`). Kiro then sees exactly three tools: `request_operation`, `get_request` and `execute_request`. This is documentation only; no MCP server is configured in this repository.
+
+Read-access option V (used here) needs the secret file `hap_viewer` in the bootstrap directory. Without it, bootstrap prints that the role was not created and the console cannot connect.
 
 ## Running Unit Tests (N1)
 
@@ -71,15 +91,17 @@ Each service mounts its own directory. Each file is named exactly like the login
 ```bash
 export HAP_SECRETS_BASE=$HOME/hap-secrets     # any directory outside the repository
 umask 077
-for d in db bootstrap mcp decide observe tests; do mkdir -p "$HAP_SECRETS_BASE/$d"; done
+for d in db bootstrap mcp decide observe console tests; do mkdir -p "$HAP_SECRETS_BASE/$d"; done
 pw() { head -c 24 /dev/urandom | base64 | tr -d '\n'; }
-POSTGRES=$(pw); EXECUTOR=$(pw); AGENT=$(pw); OBSERVER=$(pw); DECIDER=$(pw)
+POSTGRES=$(pw); EXECUTOR=$(pw); AGENT=$(pw); OBSERVER=$(pw); DECIDER=$(pw); VIEWER=$(pw)
 printf '%s' "$POSTGRES" > "$HAP_SECRETS_BASE/db/postgres"
 printf '%s' "$POSTGRES" > "$HAP_SECRETS_BASE/bootstrap/postgres"
 printf '%s' "$EXECUTOR" > "$HAP_SECRETS_BASE/bootstrap/hap_executor"
 printf '%s' "$AGENT"    > "$HAP_SECRETS_BASE/bootstrap/hap_agent"
 printf '%s' "$OBSERVER" > "$HAP_SECRETS_BASE/bootstrap/hap_observer"
 printf '%s' "$DECIDER"  > "$HAP_SECRETS_BASE/bootstrap/hap_decider"
+printf '%s' "$VIEWER"   > "$HAP_SECRETS_BASE/bootstrap/hap_viewer"
+printf '%s' "$VIEWER"   > "$HAP_SECRETS_BASE/console/hap_viewer"
 printf '%s' "$EXECUTOR" > "$HAP_SECRETS_BASE/mcp/hap_executor"
 printf '%s' "$DECIDER"  > "$HAP_SECRETS_BASE/decide/hap_decider"
 printf '%s' "$OBSERVER" > "$HAP_SECRETS_BASE/observe/hap_observer"
@@ -126,6 +148,8 @@ All configuration is provided through environment variables and secret files, ne
 - `HAP_SECRET_DIR`: directory with the secret files. Required.
 - `HAP_REQUEST_TTL_SECONDS`: request time-to-live in seconds (default: 90, max: 86400).
 - `HAP_BOOTSTRAP_USER`: database administrator used by bootstrap (default: `postgres`).
+- `HAP_DECIDE_SECRET_DIR`: console only. The decision service's secret directory, passed to the `hap.decide` child process as its `HAP_SECRET_DIR`.
+- `HAP_CONSOLE_ROLE`: console only. The read-only role it connects as (default: `hap_viewer`). The console refuses `hap_executor`, `hap_decider` and the bootstrap user.
 
 If a required variable is missing, the process exits non-zero and the message names it. Exception: `python -m hap.decide` prints its public reply shape with `reason: "unavailable"` and does not name the missing variable.
 
@@ -138,7 +162,9 @@ Each file in `HAP_SECRET_DIR` is named exactly like the login role it belongs to
 | `python -m hap.mcp_server` | `hap_executor` | `hap_executor` |
 | `python -m hap.decide` | `hap_decider` | `hap_decider` |
 | `python -m hap.observe` | `hap_observer` | `hap_observer` |
-| `python -m hap.bootstrap` | `HAP_BOOTSTRAP_USER` | `<HAP_BOOTSTRAP_USER>`, `hap_executor`, `hap_agent`, `hap_observer`, `hap_decider` |
+| `python -m hap.bootstrap` | `HAP_BOOTSTRAP_USER` | `<HAP_BOOTSTRAP_USER>`, `hap_executor`, `hap_agent`, `hap_observer`, `hap_decider`, and `hap_viewer` when that file exists (the viewer role is created only then) |
+| `python -m hap.console` | `hap_viewer` | `hap_viewer` (its own `HAP_SECRET_DIR`). The child `python -m hap.decide` reads `hap_decider` from `HAP_DECIDE_SECRET_DIR` |
+| `scripts/demo_agent.py` | none; it starts `hap.mcp_server` | `hap_executor` (the MCP directory) |
 
 Give each process its own directory containing only its files.
 
@@ -174,6 +200,17 @@ python -m hap.decide approve <request_id>
 # Deny a request
 python -m hap.decide deny <request_id>
 ```
+
+### Human Console
+
+```bash
+export HAP_DB_HOST=localhost HAP_DB_PORT=5432 HAP_DB_NAME=hap
+export HAP_SECRET_DIR=/path/to/console-secrets          # hap_viewer only
+export HAP_DECIDE_SECRET_DIR=/path/to/decide-secrets    # hap_decider only
+python -m hap.console
+```
+
+Keys: arrows select, `a` approve, `d` deny (each asks for `y`), `r` refresh, `q` quit. The console never writes to the database and never connects as `hap_decider`.
 
 ### Monitor Resource State
 
@@ -248,6 +285,7 @@ See `.kiro/steering/invariants.md` for complete invariant descriptions.
 | `hap_decider` | yes | `EXECUTE` on `hap.decide_request(uuid, boolean)` and `USAGE` on the schema; no privilege on any table | Grant text in unit tests; attempts by this role on every table fail as expected in the owner's integration environment |
 | `hap_agent` | yes | Read-only on requests and history | Privilege-matrix check (E1-P1, `tests/support.py`) and write attempts on the resource fail as expected in the owner's integration environment |
 | `hap_observer` | yes | Read-only on the resource and history | Same as `hap_agent` |
+| `hap_viewer` | yes | `USAGE` on the schema and `SELECT` on requests, the resource and history; no write, no function, no `hap.approvals`. Created by bootstrap only when its secret file exists. Used by the console (read-access option V) | Grant text and bootstrap behaviour in unit tests. The privilege matrix (`tests/support.py`) and the write, approvals and `hap.decide_request` attempts in `tests/integration/test_console.py` are written and have not been run yet |
 | `hap_decision_owner` | no | Owns `hap.decide_request`; can read and update requests and insert approvals only through that function | Grant text in unit tests; the function is exercised through `hap_decider` in the integration tests |
 
 `hap.decide_request` runs with the privileges of `hap_decision_owner`, with a fixed `search_path`. It locks the request, rejects it unless it is pending, rejects it and records `expired` when the database clock is at or past the deadline, and otherwise records an approval bound to the request's id, operation and target. Altering the function owner requires a superuser, so bootstrap is run by the database administrator; that is one of the declared exceptions above.
@@ -277,6 +315,7 @@ See the [LICENSE](LICENSE) file for the complete license text.
 | mcp | 1.1.2 | MIT |
 | psycopg | 3.2.3 | LGPL-3.0 |
 | jsonschema | 4.23.0 | MIT |
+| textual | 8.2.8 | MIT |
 
 Development dependencies (pytest, ruff, mypy) are not part of the runtime and are licensed under MIT.
 
@@ -298,6 +337,7 @@ Development dependencies (pytest, ruff, mypy) are not part of the runtime and ar
 │   ├── executor.py             # Execution logic
 │   ├── mcp_server/             # MCP server implementation
 │   ├── decide/                 # Decision CLI
+│   ├── console/                 # Human console (Textual terminal UI)
 │   ├── observe/                # Observer CLI
 │   └── bootstrap/              # Database bootstrap
 ├── tests/
