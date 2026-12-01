@@ -24,3 +24,14 @@ Commit order: spec, RED (tag `e2-tui-p2-red`), change, task marks (tag `e2-tui-p
   - [x] 10.2 Generator change
   - [x] 10.3 Synthetic test reads a row as `hap_viewer` via `console/`
 
+
+## Amendment P3: demo agent acts on approval, ghost panel
+
+Commit order: spec, RED A (tag `e2-tui-p3-red`), change A, RED B, change B, task marks (tag `e2-tui-p3-close`).
+
+- [ ] 11. Block A: demo agent (R-20 to R-22)
+  - [ ] 11.1 RED: unit tests (execute in the same poll, never execute denied or expired, print once per change, interval 3, `--server-log`, stderr routing)
+  - [ ] 11.2 `scripts/demo_agent.py`; README Quickstart lines about the agent's options
+- [ ] 12. Block B: ghost panel (R-23), only after Block A is GREEN
+  - [ ] 12.1 RED: Pilot tests at 160x40 and 90x30
+  - [ ] 12.2 `hap/console/` ghost panel

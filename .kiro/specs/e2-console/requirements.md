@@ -45,6 +45,12 @@ A terminal UI for the person who holds authority: see what agents ask for, decid
 
 - R-19. `scripts/make_synthetic_secrets.py` also generates a `hap_viewer` password with the same rule as the other roles (every reserved character) and writes identical content to `bootstrap/hap_viewer` and `console/hap_viewer`. The synthetic integration test connects as `hap_viewer` with the `console` directory and reads one row, and a no-database unit test covers the generator. Nothing under `hap/`, `tests/support.py`, the compose files or `bridge/` changes.
 
+### Amendment P3 (demo agent acts on approval, ghost panel)
+
+- R-20. The demo agent acts per request. On each poll a request that is `approved` is executed in that same poll and its reply printed. A request that is `denied`, `expired`, `failed` or `executed` is printed once and no longer polled. It stops when no request is open or the polls run out; requests still open are reported as not decided. Each request is printed once per state change, not once per poll. This replaces the "waits, then executes" flow of R-13; the three requests (A, A, B), the public tools only, the nine-field reply check, the bounded polls and the exit codes are unchanged.
+- R-21. The default `--interval` is 3 seconds.
+- R-22. The MCP server's log is not shown by default: the server's stderr goes to the null device. `--server-log` lets it through as before. The agent's own errors still go to stderr. (`mcp==1.1.2` has no stderr parameter in `stdio_client`, so the server is started through a one-line launcher that redirects its file descriptor 2 before running `hap.mcp_server`.)
+- R-23. Ghost panel (decoration only, no data, keys or timers): an original ASCII ghost beside or above the request table. At 120x30 it must not hide or shrink the table below 6 visible rows, the detail pane or the help line; it collapses when the terminal is narrower than 100 columns. At 160x40 the panel, table, detail and help are visible; at 90x30 table, detail and help are visible. It does not change what `a`, `d`, `y`, `r` or `q` do.
 ## Out of scope
 
 TEAR and the bridge in the console; a web UI; authentication of the human beyond `hap.decide`; E2 "Sepulturero"; any change to the MCP tools or the reply shape.
