@@ -59,3 +59,4 @@ secrets/
 # Synthetic secrets are generated at run time and never committed
 synthetic-secrets/
 secrets/
+.tear/
