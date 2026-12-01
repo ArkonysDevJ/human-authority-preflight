@@ -26,6 +26,7 @@ const WORK = fs.mkdtempSync(path.join(os.tmpdir(), 'tb1-n2-'));
 
 interface Result {
   code: number | null;
+  signal: NodeJS.Signals | null;
   out: string;
   err: string;
 }
@@ -35,7 +36,7 @@ function cli(args: string[], extraEnv: Record<string, string> = {}): Result {
     encoding: 'utf8',
     env: { ...process.env, TEAR_HMAC_PEPPER: PEPPER, BRIDGE_PEPPER_ID: 'tb1-n2', BRIDGE_CHAIN_ID: randomUUID(), ...extraEnv },
   });
-  return { code: r.status, out: r.stdout, err: r.stderr };
+  return { code: r.status, signal: r.signal, out: r.stdout, err: r.stderr };
 }
 
 function required(name: string): string {
@@ -144,7 +145,9 @@ test('TB1-R5: lost acknowledgement. The importer is killed after tool_result com
   const env = { BRIDGE_CHAIN_ID: randomUUID() };
   assert.equal(cli(['export', '--request', REQUEST_ID(), '--hap-commit', HAP_COMMIT(), '--out', record], env).code, 0);
   const killed = cli(['import', '--record', record, '--chain', chain], { ...env, BRIDGE_TEST_KILL_AFTER_RESULT: '1' });
-  assert.notEqual(killed.code, 0, 'the importer must not report success');
+  // The first import must have died because of the test hook (SIGKILL), not for another reason.
+  assert.equal(killed.signal, 'SIGKILL', `the importer was not ended by the hook: code=${String(killed.code)}` + killed.err);
+  assert.doesNotMatch(killed.out, /^imported /m, 'the importer must not report success');
   // Rerun without HAP credentials: the record directory is all it needs.
   const rerun = cli(['import', '--record', record, '--chain', chain], { ...env, HAP_SECRET_DIR: path.join(dir, 'does-not-exist'), HAP_DB_HOST: 'unreachable.invalid' });
   assert.equal(rerun.code, 0, rerun.err);
