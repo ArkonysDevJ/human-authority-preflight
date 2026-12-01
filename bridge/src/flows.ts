@@ -88,6 +88,12 @@ export function loadRecord(recordDir: string): LoadedRecord {
   return { manifest, digest, callId: callIdFor(digest), incorporation, incorporationDigest: incorporationDigest(incorporation) };
 }
 
+/** A PostgreSQL SQLSTATE (five characters). Node error codes such as EPERM are not SQLSTATEs. */
+function sqlstateOf(err: unknown): string | null {
+  const code = (err as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && /^(?!E[A-Z]{4}$)[0-9A-Z]{5}$/.test(code) ? code : null;
+}
+
 function describe(found: FoundImport, expected: string): 'already_imported' | 'absent' | 'conflict' {
   if (found.toolCallSeq === null && found.toolResult === null) return 'absent';
   if (found.toolCallSeq === null || found.toolResult === null) return 'conflict';
@@ -98,7 +104,14 @@ function describe(found: FoundImport, expected: string): 'already_imported' | 'a
 export async function importFlow(args: ImportArgs, env: NodeJS.ProcessEnv, io: CliIo, ops: TearOps): Promise<number> {
   try {
     const record = loadRecord(args.recordDir);
-    const config = ensureChainConfig(args.chainFile, env);
+    const { config, created } = ensureChainConfig(args.chainFile, env);
+    if (created) {
+      // A new chain is provisioned once, explicitly: TEAR's writer never creates the schema or the namespace.
+      // An existing chain.json is never provisioned again, so a lost namespace is an error (TEAR Blueprint 5.1).
+      await ops.provisionSchema({});
+      ops.provisionNamespace(config.checkpointsRoot, config.chainId);
+      io.out(`provisioned chain_id=${config.chainId}`);
+    }
 
     const found = await ops.findImport({}, config.chainId, record.callId);
     const before = describe(found, record.incorporationDigest);
@@ -127,6 +140,11 @@ export async function importFlow(args: ImportArgs, env: NodeJS.ProcessEnv, io: C
     if (err instanceof TearError) {
       io.err(`error: TEAR refused the operation (${err.code})`);
       return err.code === 'PEPPER_MISSING' || err.code === 'PEPPER_INVALID' ? EXIT.BAD_INPUT : EXIT.INTERNAL;
+    }
+    const sqlstate = sqlstateOf(err);
+    if (sqlstate !== null) {
+      io.err(`error: TEAR database error (${sqlstate})`);
+      return EXIT.INTERNAL;
     }
     throw err;
   }

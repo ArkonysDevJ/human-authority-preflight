@@ -38,7 +38,8 @@ export function sealRecord(close: CloseResult): Record<string, unknown> {
 /**
  * The only direct query on TEAR tables (design.md). It uses TEAR's own LOAD_EVENTS_SQL and
  * checkSqlRow, one REPEATABLE READ READ ONLY transaction, and reads event_type, call_id, seq,
- * result_digest and error_type. A missing tear_events table (42P01) means an empty chain.
+ * result_digest and error_type. A missing tear_events table is an error, never an empty chain:
+ * the schema is provisioned once when chain.json is created, and never inferred from a missing table.
  */
 async function findImport(pgConfig: pg.ClientConfig, chainId: string, callId: string): Promise<FoundImport> {
   const client = new pg.Client(pgConfig);
@@ -46,11 +47,7 @@ async function findImport(pgConfig: pg.ClientConfig, chainId: string, callId: st
   let rows: SqlEventRow[] = [];
   try {
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
-    try {
-      rows = (await client.query<SqlEventRow & Record<string, unknown>>(LOAD_EVENTS_SQL, [chainId])).rows;
-    } catch (err) {
-      if ((err as { code?: string }).code !== '42P01') throw err;
-    }
+    rows = (await client.query<SqlEventRow & Record<string, unknown>>(LOAD_EVENTS_SQL, [chainId])).rows;
     await client.query('COMMIT').catch(() => undefined);
   } finally {
     await client.end();

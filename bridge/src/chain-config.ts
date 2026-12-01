@@ -63,12 +63,12 @@ export function loadChainConfig(file: string): ChainConfig {
 }
 
 /**
- * Loads chain.json, or creates it once from the environment:
+ * Loads chain.json, or creates it once from the environment (created = true):
  * BRIDGE_PEPPER_ID and BRIDGE_CHECKPOINTS_ROOT (required), BRIDGE_CHAIN_ID and BRIDGE_TSA_ROOTS (optional).
  * An existing file is never overwritten.
  */
-export function ensureChainConfig(file: string, env: NodeJS.ProcessEnv, now: () => Date = () => new Date()): ChainConfig {
-  if (fs.existsSync(file)) return loadChainConfig(file);
+export function ensureChainConfig(file: string, env: NodeJS.ProcessEnv, now: () => Date = () => new Date()): { config: ChainConfig; created: boolean } {
+  if (fs.existsSync(file)) return { config: loadChainConfig(file), created: false };
   const pepperId = env['BRIDGE_PEPPER_ID'];
   const root = env['BRIDGE_CHECKPOINTS_ROOT'];
   if (!isString(pepperId)) throw new ConfigError('BRIDGE_PEPPER_ID is required to create the chain file');
@@ -86,5 +86,5 @@ export function ensureChainConfig(file: string, env: NodeJS.ProcessEnv, now: () 
   };
   fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
   fs.writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`, { flag: 'wx' });
-  return config;
+  return { config, created: true };
 }
