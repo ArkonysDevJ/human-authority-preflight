@@ -19,8 +19,8 @@ Commit order: spec, RED (tag `e2-tui-red`), implementation, task marks (tag `e2-
 
 Commit order: spec, RED (tag `e2-tui-p2-red`), change, task marks (tag `e2-tui-p2-close`).
 
-- [ ] 10. Generator writes `bootstrap/hap_viewer` and `console/hap_viewer` (R-19)
-  - [ ] 10.1 Unit test of the generator (RED first)
-  - [ ] 10.2 Generator change
-  - [ ] 10.3 Synthetic test reads a row as `hap_viewer` via `console/`
+- [x] 10. Generator writes `bootstrap/hap_viewer` and `console/hap_viewer` (R-19)
+  - [x] 10.1 Unit test of the generator (RED first)
+  - [x] 10.2 Generator change
+  - [x] 10.3 Synthetic test reads a row as `hap_viewer` via `console/`
 
