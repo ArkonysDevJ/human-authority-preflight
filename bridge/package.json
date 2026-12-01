@@ -1,0 +1,25 @@
+{
+  "name": "hap-tear-bridge",
+  "version": "0.0.0",
+  "private": true,
+  "license": "AGPL-3.0-or-later",
+  "description": "GF-02-TB1: seals the record of one HAP consent request in a TEAR chain.",
+  "type": "module",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "tsc && node --test \"dist/test/unit/*.test.js\""
+  },
+  "dependencies": {
+    "pg": "8.16.3",
+    "tamper-evident-agent-recorder": "file:../.tear"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "@types/pg": "8.23.1",
+    "typescript": "7.0.2"
+  }
+}
