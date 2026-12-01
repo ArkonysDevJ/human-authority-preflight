@@ -140,6 +140,13 @@ EXPECTED_PRIVILEGES: dict[str, dict[str, set[str]]] = {
         "invocation_history": set(),
         "orphan_invocations": set(),
     },
+    "hap_viewer": {
+        "requests": {"SELECT"},
+        "approvals": set(),
+        "resource": {"SELECT"},
+        "invocation_history": {"SELECT"},
+        "orphan_invocations": set(),
+    },
     "hap_observer": {
         "requests": set(),
         "approvals": set(),

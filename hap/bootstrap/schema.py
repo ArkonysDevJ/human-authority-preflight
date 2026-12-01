@@ -308,3 +308,8 @@ def owner_role_statement() -> sql.Composed:
         "END IF; "
         "END $$"
     ).format(role=sql.Literal(OWNER_ROLE))
+
+
+# Option V (E2 console): a read-only login role. Stub until implemented.
+VIEWER_ROLE = "hap_viewer"
+VIEWER_GRANTS: tuple[str, ...] = ()
