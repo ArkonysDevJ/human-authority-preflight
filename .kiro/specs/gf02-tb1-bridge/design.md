@@ -7,6 +7,7 @@ bridge/
   package.json  package-lock.json  tsconfig.json  README.md
   src/manifest.ts   pure: manifest, digests, callId, incorporation object, file verification
   src/read-run.ts   HAP read (injected client factory), record files, record writer
+  src/chain-config.ts   chain.json: create once, load (public values only)
   src/import.ts     TEAR import through Interceptor, idempotent (N2)
   src/seal.ts       closeChain + evidence package (N2)
   src/check.ts      offline check (N2 end to end)
@@ -73,7 +74,7 @@ Inputs: the record directory and the package directory. All checks run even afte
 4. `verifyOffline({logPath, checkpointsPath, bundlePath})` of TEAR. Its stdout lines are printed unchanged. Exit 0 is PASS. A non-zero exit prints the TEAR line (for example `HASH_MISMATCH 3`) and fails.
 5. Coverage: if TEAR printed `VERIFIED_ANCHORED 0..b` and the `tool_result` seq is at most `b`, print `IMPORT_ANCHORED seq=<n> range=0..<b>`. Otherwise print `IMPORT_NOT_ANCHORED seq=<n>`. This does not change the exit code.
 
-The last line is `CHECK_OK` or `CHECK_FAILED <first failure>`.
+The import sequence number is that of the `tool_result`. The last line is `CHECK_OK` or `CHECK_FAILED <first failure>`.
 
 ## CLI (src/cli.ts)
 
