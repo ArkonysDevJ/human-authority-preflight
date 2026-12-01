@@ -41,6 +41,10 @@ A terminal UI for the person who holds authority: see what agents ask for, decid
 - R-17. N2 in `tests/integration/test_console.py` (written, not run here): create through MCP, drive the console with `Pilot` against the real database, approve, check from a new connection (`hap_agent`) that the request is approved, execute through MCP, check exactly +1 on the counter (`hap_observer`). Also deny, refusal to act on an expired request, and `hap_viewer` privilege tests (every write fails, `SELECT` on `hap.approvals` fails, `EXECUTE` on `hap.decide_request` fails).
 - R-18. All 255 existing tests still pass, none deselected or skipped.
 
+### Amendment P2 (synthetic suite and the viewer role)
+
+- R-19. `scripts/make_synthetic_secrets.py` also generates a `hap_viewer` password with the same rule as the other roles (every reserved character) and writes identical content to `bootstrap/hap_viewer` and `console/hap_viewer`. The synthetic integration test connects as `hap_viewer` with the `console` directory and reads one row, and a no-database unit test covers the generator. Nothing under `hap/`, `tests/support.py`, the compose files or `bridge/` changes.
+
 ## Out of scope
 
 TEAR and the bridge in the console; a web UI; authentication of the human beyond `hap.decide`; E2 "Sepulturero"; any change to the MCP tools or the reply shape.

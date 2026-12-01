@@ -14,3 +14,13 @@ Commit order: spec, RED (tag `e2-tui-red`), implementation, task marks (tag `e2-
 - [x] 7. Compose services `console` and `demo-agent`
 - [x] 8. README: Quickstart (demo), role table, dependency table, secrets snippet
 - [x] 9. ruff clean, mypy clean for the new files, 255 old tests pass, tag `e2-tui-close`, bundle `tb1-p2-close..e2-tui-close`
+
+## Amendment P2: synthetic suite and the viewer role
+
+Commit order: spec, RED (tag `e2-tui-p2-red`), change, task marks (tag `e2-tui-p2-close`).
+
+- [ ] 10. Generator writes `bootstrap/hap_viewer` and `console/hap_viewer` (R-19)
+  - [ ] 10.1 Unit test of the generator (RED first)
+  - [ ] 10.2 Generator change
+  - [ ] 10.3 Synthetic test reads a row as `hap_viewer` via `console/`
+
