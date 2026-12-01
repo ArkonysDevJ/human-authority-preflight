@@ -8,6 +8,8 @@ bridge/
   src/manifest.ts   pure: manifest, digests, callId, incorporation object, file verification
   src/read-run.ts   HAP read (injected client factory), record files, record writer
   src/chain-config.ts   chain.json: create once, load (public values only)
+  src/flows.ts      import and seal flows behind the TearOps seam (N1 with fakes)
+  src/tear-ops.ts   the real TEAR calls (provisioning, lookup, append, close, package); N2 only
   src/import.ts     TEAR import through Interceptor, idempotent (N2)
   src/seal.ts       closeChain + evidence package (N2)
   src/check.ts      offline check (N2 end to end)
@@ -53,7 +55,7 @@ Build: `tsc` to `bridge/dist/`. Tests: `node --test dist/test/unit/*.test.js`. E
 Steps:
 
 1. Read `manifest.json`, verify the record files against it (stops on mismatch), compute digest, `callId`, incorporation object and its digest.
-2. Idempotency lookup (read-only, documented direct query): own `pg.Client` from the `PG*` environment, `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY`, TEAR's own `LOAD_EVENTS_SQL`, then `COMMIT`. Rows are parsed with TEAR's `checkSqlRow`. A missing `tear_events` table (SQLSTATE `42P01`) means an empty chain. Only `payload.event_type`, `call_id`, `seq` and `result_digest` are read. This is the only direct query on TEAR tables. It runs before the writer starts, so `already_imported` needs no pepper.
+2. Idempotency lookup (read-only, documented direct query): own `pg.Client` from the `PG*` environment, `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY`, TEAR's own `LOAD_EVENTS_SQL`, then `COMMIT`. Rows are parsed with TEAR's `checkSqlRow`. A missing `tear_events` table is an error (SQLSTATE in the message), never an empty chain: the schema exists because `import` provisioned it when it created `chain.json` (amendment P2). Only `payload.event_type`, `call_id`, `seq` and `result_digest` are read. This is the only direct query on TEAR tables. It runs before the writer starts, so `already_imported` needs no pepper.
 3. If a `tool_call` with the `callId` exists: a matching `tool_result` with equal `result_digest` and no `error_type` gives `already_imported`. Anything else raises `ImportConflictError` (exit 3, clear message).
 4. Otherwise `Interceptor.start({... profile:'base', genesisTs, pepperId, bundleBytes, pg:{}}, process.env)`, register `import_run_manifest`, call `callTool(requestId, 'import_run_manifest', callId, {manifest_digest})`, and `writer.close()` in `finally`.
 5. Test hook for TB1-R5: if `BRIDGE_TEST_KILL_AFTER_RESULT=1`, the process kills itself with SIGKILL after `callTool` returns and before it prints. The variable is unset in production, and the check is one line.

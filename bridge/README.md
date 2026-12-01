@@ -49,6 +49,14 @@ Environment:
 - `import` and `seal`: `TEAR_HMAC_PEPPER` (lowercase hex, at least 64 characters), from the environment only. The CLI refuses a pepper given as an argument.
 - `import` creates `chain.json` once, if it does not exist, from `BRIDGE_PEPPER_ID` and `BRIDGE_CHECKPOINTS_ROOT` (an ext4 directory), with optional `BRIDGE_CHAIN_ID` and `BRIDGE_TSA_ROOTS`. `chain.json` holds public values only, including the fixed `genesisTs`.
 
+## Provisioning of the TEAR chain
+
+TEAR provisions in a separate, explicit step. Its writer and recoverer never create the PostgreSQL schema or the checkpoint namespace. The bridge does it in one place:
+
+- **Who and when.** `import` provisions a chain exactly once, when it creates `chain.json`: it writes `chain.json`, then calls TEAR's `provisionSchema` (TEAR's own PostgreSQL 16 database), then TEAR's `provisionNamespace(checkpointsRoot, chainId)`, and only then starts the writer. It prints `provisioned chain_id=<id>`. Both functions are TEAR's own and idempotent.
+- **An existing chain is never re-provisioned.** If `chain.json` already exists, `import` provisions nothing. A missing namespace then surfaces as TEAR's `NAMESPACE_NOT_PROVISIONED` (exit 3, with the code), and a missing TEAR table as a database error with its SQLSTATE (exit 3). A lost or deleted namespace is not recreated silently, because TEAR's guarantee (Blueprint 5.1) depends on that. If a first import dies between writing `chain.json` and finishing provisioning, start again with a new `chain.json`.
+- `seal` and `check` never provision.
+
 `import` is idempotent. If the chain already holds the `tool_call` and a `tool_result` with the recomputed digest, it prints `already_imported` and appends nothing. If it finds a `tool_call` without a result, or a different digest, it stops with an error.
 
 `check` runs from copies and offline. It verifies the record files against `manifest.json`, recomputes the manifest and incorporation digests, finds the matching `tool_result` in the package's `events.jsonl`, and runs TEAR's `verifyOffline`. It prints one line per check, TEAR's coverage lines unchanged, `IMPORT_ANCHORED` or `IMPORT_NOT_ANCHORED`, and then `CHECK_OK` or `CHECK_FAILED`. Without a TSA, `check` can still pass on chain integrity and prints `IMPORT_NOT_ANCHORED`. That is the honest result of policy P5 (DN-60).
