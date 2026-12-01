@@ -37,6 +37,9 @@ def test_synthetic_passwords_work_end_to_end() -> None:
     with connect_as(HOST, int(PORT), NAME, "hap_observer", BASE / "observe") as conn:
         assert_roles_and_privileges(conn)
 
+    with connect_as(HOST, int(PORT), NAME, "hap_viewer", BASE / "console") as conn:
+        assert conn.execute("SELECT count(*) FROM hap.resource").fetchone() == (2,)
+
     second = run_module("hap.bootstrap", BASE / "bootstrap", HOST, PORT, NAME)
     assert second.returncode == 0, second.stderr
 

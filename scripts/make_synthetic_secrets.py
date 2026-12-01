@@ -10,11 +10,13 @@ from pathlib import Path
 ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 RESERVED = "@:/?#%'\"\\ "
 ROLES = ("hap_executor", "hap_agent", "hap_observer", "hap_decider")
+VIEWER = "hap_viewer"
 DIRECTORIES = {
     "db": ("postgres",),
-    "bootstrap": ("postgres", *ROLES),
+    "bootstrap": ("postgres", *ROLES, VIEWER),
     "mcp": ("hap_executor",),
     "observe": ("hap_observer",),
+    "console": (VIEWER,),
 }
 
 
@@ -31,7 +33,7 @@ def main() -> int:
         print("usage: make_synthetic_secrets.py <output-dir>", file=sys.stderr)
         return 2
     out = Path(sys.argv[1])
-    passwords = {name: make_password() for name in ("postgres", *ROLES)}
+    passwords = {name: make_password() for name in ("postgres", *ROLES, VIEWER)}
     for directory, names in DIRECTORIES.items():
         target = out / directory
         target.mkdir(parents=True, exist_ok=True)
