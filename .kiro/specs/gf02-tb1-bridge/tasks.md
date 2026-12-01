@@ -19,8 +19,8 @@ Commit order: spec, failing tests (tag `tb1-red`), implementation, task marks (t
 
 ## GF-02-TB1-P2 (order 66c)
 
-- [ ] P2.1 Spec amendment (requirements, design, tasks)
-- [ ] P2.2 RED: flows/tear-ops seam with the old behavior, N1 tests for R-P1..R-P4 and R-P7, N2 R5 signal assertion (tag `tb1-p2-red`)
-- [ ] P2.3 GREEN: provision on first import only, no `42P01`-as-empty, `provisioned` line
-- [ ] P2.4 README and spec describe the step
-- [ ] P2.5 `tsc` clean, N1 green, tag `tb1-p2-close`, bundle from `tb1-close` to `tb1-p2-close` in HapOutbox
+- [x] P2.1 Spec amendment (requirements, design, tasks)
+- [x] P2.2 RED: flows/tear-ops seam with the old behavior, N1 tests for R-P1..R-P4 and R-P7, N2 R5 signal assertion (tag `tb1-p2-red`)
+- [x] P2.3 GREEN: provision on first import only, no `42P01`-as-empty, `provisioned` line
+- [x] P2.4 README and spec describe the step
+- [x] P2.5 `tsc` clean, N1 green, tag `tb1-p2-close`, bundle from `tb1-close` to `tb1-p2-close` in HapOutbox
