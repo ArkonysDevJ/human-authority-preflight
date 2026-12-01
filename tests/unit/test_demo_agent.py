@@ -80,7 +80,7 @@ def test_arguments_have_defaults_and_are_validated() -> None:
     demo = load()
     args = demo.parse_args([])
     assert args.timeout == 120.0
-    assert args.interval == 1.0
+    assert args.interval == 3.0
     args = demo.parse_args(["--timeout", "10", "--interval", "0.5"])
     assert (args.timeout, args.interval) == (10.0, 0.5)
     for bad in (

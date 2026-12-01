@@ -59,7 +59,7 @@ docker compose run --rm console        # terminal 1
 docker compose run --rm demo-agent     # terminal 2
 ```
 
-In terminal 1 the three requests of the demo agent appear as pending. Select one with the arrow keys, press `a` (approve) or `d` (deny), then `y` to confirm. `r` refreshes and `q` quits. The view refreshes every second and the time left is read from the database clock. The demo agent waits for the decisions, executes the approved requests and prints each reply.
+In terminal 1 the three requests of the demo agent appear as pending. Select one with the arrow keys, press `a` (approve) or `d` (deny), then `y` to confirm. `r` refreshes and `q` quits. The view refreshes every second and the time left is read from the database clock. The demo agent polls every 3 seconds (--interval), executes each request in the same poll in which it sees it approved, and prints each state change once. The MCP server's own log is hidden unless you pass --server-log.
 
 **Kiro as the governed agent.** To let Kiro itself be the agent, point Kiro's MCP client at `python -m hap.mcp_server` with the environment of the MCP server (`HAP_DB_HOST`, `HAP_DB_PORT`, `HAP_DB_NAME`, and `HAP_SECRET_DIR` pointing to a directory that holds only `hap_executor`). Kiro then sees exactly three tools: `request_operation`, `get_request` and `execute_request`. This is documentation only; no MCP server is configured in this repository.
 

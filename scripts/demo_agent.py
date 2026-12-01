@@ -1,9 +1,10 @@
 """Scripted demo agent: uses only the public MCP tools of HAP.
 
-It creates three requests (two on counter A, one on B), waits until each one is decided or
-has expired, executes the approved ones and prints every reply. It reads its connection from
-the same environment as ``python -m hap.mcp_server`` (``HAP_DB_HOST``, ``HAP_DB_PORT``,
-``HAP_DB_NAME``, ``HAP_SECRET_DIR``) and starts that server over stdio.
+It creates three requests (two on counter A, one on B), acts on each one as soon as it is
+decided: an approved request is executed in the same poll, and every state change is printed
+once. It reads its connection from the same environment as ``python -m hap.mcp_server``
+(``HAP_DB_HOST``, ``HAP_DB_PORT``, ``HAP_DB_NAME``, ``HAP_SECRET_DIR``) and starts that server
+over stdio.
 
 The wait is bounded by a number of polls, not by a clock.
 """
@@ -49,7 +50,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         prog="demo_agent", description="Scripted agent for the HAP demo (public MCP tools only)."
     )
     parser.add_argument("--timeout", type=_positive, default=120.0, help="seconds to wait")
-    parser.add_argument("--interval", type=_positive, default=1.0, help="seconds between polls")
+    parser.add_argument("--interval", type=_positive, default=3.0, help="seconds between polls")
+    parser.add_argument(
+        "--server-log", action="store_true", help="show the MCP server log (hidden by default)"
+    )
     return parser.parse_args(argv)
 
 
@@ -88,30 +92,51 @@ async def run_demo(
     open_requests = set(range(len(replies)))
     for poll in range(polls):
         for index in sorted(open_requests):
+            previous = replies[index]["status"]
             replies[index] = await _call(
                 session, "get_request", {"request_id": replies[index]["request_id"]}
             )
-            if replies[index]["status"] in DECIDED:
+            status = replies[index]["status"]
+            if status == previous:
+                continue
+            if status == "approved":
+                # An approval does not extend the deadline: act in this same poll.
+                out(f"[{index + 1}] approved: {json.dumps(replies[index])}")
+                replies[index] = await _call(
+                    session, "execute_request", {"request_id": replies[index]["request_id"]}
+                )
+                out(f"[{index + 1}] executed: {json.dumps(replies[index])}")
                 open_requests.discard(index)
-                out(f"[{index + 1}] {replies[index]['status']}: {json.dumps(replies[index])}")
+            elif status in DECIDED:
+                out(f"[{index + 1}] {status}: {json.dumps(replies[index])}")
+                open_requests.discard(index)
         if not open_requests:
             break
         if poll < polls - 1:
             await sleep(interval)
 
-    for index, reply in enumerate(replies):
-        if index in open_requests:
-            out(f"[{index + 1}] not decided in time: {json.dumps(reply)}")
-        elif reply["status"] == "approved":
-            replies[index] = await _call(
-                session, "execute_request", {"request_id": reply["request_id"]}
-            )
-            out(f"[{index + 1}] executed: {json.dumps(replies[index])}")
+    for index in sorted(open_requests):
+        out(f"[{index + 1}] not decided in time: {json.dumps(replies[index])}")
     return replies
 
 
+# Python 3.12 launcher: mcp 1.1.2 gives the child the agent's stderr, so the child sends its own
+# file descriptor 2 to the null device before it runs the server.
+QUIET_LAUNCHER = (
+    "import os, runpy; os.dup2(os.open(os.devnull, os.O_WRONLY), 2); "
+    "runpy.run_module('hap.mcp_server', run_name='__main__', alter_sys=True)"
+)
+
+
+def server_parameters(env: dict[str, str], *, server_log: bool) -> Any:
+    from mcp import StdioServerParameters
+
+    args = ["-m", "hap.mcp_server"] if server_log else ["-c", QUIET_LAUNCHER]
+    return StdioServerParameters(command=sys.executable, args=args, env=env)
+
+
 async def _main(args: argparse.Namespace) -> int:
-    from mcp import ClientSession, StdioServerParameters
+    from mcp import ClientSession
     from mcp.client.stdio import stdio_client
 
     names = (
@@ -127,7 +152,7 @@ async def _main(args: argparse.Namespace) -> int:
     }
     if "SYSTEMROOT" in os.environ:
         env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
-    params = StdioServerParameters(command=sys.executable, args=["-m", "hap.mcp_server"], env=env)
+    params = server_parameters(env, server_log=args.server_log)
     polls = max(1, math.ceil(args.timeout / args.interval))
     try:
         async with stdio_client(params) as (read, write):
