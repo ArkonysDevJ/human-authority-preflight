@@ -10,7 +10,7 @@ def visible(app: object, selector: str) -> bool:
     widget = app.query_one(selector)  # type: ignore[attr-defined]
     screen = app.screen.region  # type: ignore[attr-defined]
     region = widget.region
-    return (
+    return bool(
         widget.display
         and region.height > 0
         and region.width > 0

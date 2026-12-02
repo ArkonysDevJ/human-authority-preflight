@@ -17,7 +17,7 @@ from textual.app import App, ComposeResult
 from textual.containers import Horizontal
 from textual.widgets import DataTable, Static
 
-from hap.console.ghost import MIN_WIDTH, ghost_art
+from hap.console.ghost import MIN_WIDTH, ghost_art, ghost_color
 from hap.console.model import (
     ConsoleData,
     Decision,
@@ -93,6 +93,7 @@ class ConsoleApp(App[None]):
         table.add_columns(*COLUMNS)
         table.focus()
         self._place_ghost(self.size.width)
+        self.query_one("#ghost", Static).styles.color = ghost_color(None)
         await self.refresh_data()
         self.set_interval(self._interval, self.refresh_data)
 
@@ -196,8 +197,11 @@ class ConsoleApp(App[None]):
             ]
             self._detail_text = "\n".join(lines)
         self.query_one("#detail", Static).update(self._detail_text)
-        self.ghost_text = ghost_art(row.status if row is not None else None)
-        self.query_one("#ghost", Static).update(self.ghost_text)
+        status = row.status if row is not None else None
+        self.ghost_text = ghost_art(status)
+        ghost = self.query_one("#ghost", Static)
+        ghost.update(self.ghost_text)
+        ghost.styles.color = ghost_color(status)
 
     async def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
         await self._update_detail()
