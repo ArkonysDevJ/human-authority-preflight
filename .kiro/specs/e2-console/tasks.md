@@ -52,6 +52,6 @@ Commit order: spec, RED (tag `e2-tui-p4-red`), change, then Block B (R-25) if Bl
 
 Commit order: spec, RED (tag `e2-tui-p5-red`), change, task marks (tag `e2-tui-p5-close`).
 
-- [ ] 15. Kiro custom agent (R-26, R-27)
-  - [ ] 15.1 RED: `tests/unit/test_kiro_agent.py`
-  - [ ] 15.2 `.kiro/agents/ghostface-agent.json` and the README section "Kiro as the governed agent"
+- [x] 15. Kiro custom agent (R-26, R-27)
+  - [x] 15.1 RED: `tests/unit/test_kiro_agent.py`
+  - [x] 15.2 `.kiro/agents/ghostface-agent.json` and the README section "Kiro as the governed agent"
