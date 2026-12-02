@@ -2,7 +2,11 @@
 
 Ghostface is a human-authority preflight system for AI coding agents. An agent requests an operation on a governed resource; a human decides; only then may the agent execute that exact request, once, before it expires.
 
-This repository implements **E1: Consent Gateway Core (P1)**, the foundational piece of the Ghostface system, with one conformance operation: incrementing synthetic counters A or B.
+This repository implements three pieces of the Ghostface system, with one conformance operation: incrementing synthetic counters A or B.
+
+- **E1: Consent Gateway Core**: the request, decision and execution workflow, enforced in PostgreSQL (`hap/`).
+- **E2: Human Console**: a terminal UI where the human sees what agents ask for and decides with one key (`hap/console/`), with a ghost that watches the selected request; a scripted demo agent (`scripts/demo_agent.py`); and a Kiro custom agent that can only use HAP's tools (`.kiro/agents/ghostface-agent.json`).
+- **TB1: HAP to TEAR evidence bridge**: seals the record of one consent request in a chain of TEAR, a separate tamper-evident recorder, so that anyone can check it offline later (`bridge/`, see [`bridge/README.md`](bridge/README.md)).
 
 ## Features
 
@@ -11,7 +15,7 @@ This repository implements **E1: Consent Gateway Core (P1)**, the foundational p
 - **Single execution (design goal)**: The approval is consumed in the same database transaction as the effect, under row locks, and a retry of an executed request returns the stored result. Covered by integration tests C-03, C-04 and C-08 (two concurrent executions consume the approval once), which pass in the owner's integration environment
 - **Approval binding**: An approval row references its request through a composite foreign key over request id, operation and target, so the database refuses an approval for a different target. This is a database constraint, not cryptography. Parameters are not part of the key; the target is derived from them when the request is created
 - **Role-based security**: Separate database roles for executor, agent, observer and decider
-- **Invocation history (partially verified)**: Creations, reads, executions, replays and rejections write insert-only history rows that are committed with the reply; invocations on unknown requests and invalid inputs go to a separate, capped orphan table. The integration tests for rejections, replays and unknown requests pass in the owner's integration environment. Open issue: under contention on a request row, the follow-up transaction that records a rolled-back invocation can wait without bound (see C-10 below)
+- **Invocation history (partially verified)**: Creations, reads, executions, replays and rejections write insert-only history rows that are committed with the reply; invocations on unknown requests and invalid inputs go to a separate, capped orphan table. The record of a rolled-back invocation is written in a separate, later transaction with its own bounded wait; if it cannot be written, the reply says so (`rolled back; invocation not recorded`) instead of claiming a record that does not exist. The integration tests for rejections, replays, unknown requests and contention pass in the owner's integration environment
 - **MCP interface**: Standard Model Context Protocol server for agent integration
 
 ## Architecture
@@ -29,14 +33,15 @@ All state is stored in PostgreSQL with role-based access control enforcing secur
 
 - Python 3.12+
 - PostgreSQL 17+ (for integration tests only; not required for unit tests)
-- Docker and Docker Compose (for integration tests only; run by the Núcleo)
+- Docker and Docker Compose (for integration tests and the demo)
+- For the bridge only: Node.js 24, a Linux ext4 filesystem, PostgreSQL 16 for TEAR, and TEAR itself (see [`bridge/README.md`](bridge/README.md))
 
 ## Installation
 
 ```bash
 # Clone the repository
-git clone <repository-url>
-cd HapWorkspace
+git clone https://github.com/ArkonysDevJ/human-authority-preflight.git
+cd human-authority-preflight
 
 # Create virtual environment
 python -m venv venv
@@ -230,21 +235,28 @@ Current verification status, in three levels: specified; demonstrated in the own
 
 This is a development state, not a release.
 
-Demonstrated in the owner's integration environment (PostgreSQL 17, Docker Compose, a fresh database per run, results observed through separate database roles after the producing process exited). The statements below rest on the individual test results. In the runs after E1-P4 the test summaries are complete, but the wrapping procedure ended with a timeout exit code (124) instead of the test result; that instrument issue is still being diagnosed, so those runs are not yet a clean end-to-end execution:
+**E2 and TB1.** The human console (E2) was accepted by the project owner on 01/12/2026 at commit `4330ae6`, and its last two packages (the ghost panel drawn in Braille, and the Kiro custom agent) at commit `0a9e9fd`. At that commit, in the owner's integration environment: 369 unit tests, 82 integration tests (14 of them drive the console against the real database through public entry points, including the read-only role `hap_viewer`) and 2 synthetic-password tests, all passing; ruff and mypy on `hap` clean. The Kiro custom agent is verified as configuration only (it declares exactly the three HAP tools and no other); Kiro running it as a live MCP client has not been demonstrated yet. In the owner's demo, approvals made in the console were executed by the demo agent and denials and expiries had no effect, as confirmed afterwards in the database. The evidence bridge (TB1) was accepted on 01/12/2026 at commit `0bd25f4`: its 39 unit tests and 7 end-to-end tests passed on Linux with TEAR's own PostgreSQL 16, and an independent check written by the owner, without bridge code, recomputed every digest of a sealed record and found exactly the expected chains and events. TB1 shows that one exported record can be sealed and checked; it does not record HAP's effects continuously and makes no claim of completeness.
+
+**E1.** E1 is **functionally closed** at commit `d6551ab` (accepted by the project owner on 30/11/2026): the corrective package E1-P7 fixed the open issue of C-10 and the test instruments of C-18, and no further corrective package is planned. That acceptance covers E1 at that commit; it is not a certification of the product and does not replace the external verification below.
+
+Demonstrated in the owner's integration environment (PostgreSQL 17, Docker Compose, a fresh database per run, results observed through separate database roles after the producing process exited). At `d6551ab`: 255 unit tests, 68 integration tests with no exclusions, 2 synthetic-password tests and 4 scenarios written by the owner independently of the builder, all passing. Every containerised run ended with the real exit code 0 of the test process, without being stopped by the watchdog and without running out of memory:
 
 - C-01 to C-04: pending and denied requests have no effect; one approval, exactly one effect; a retry returns the stored result.
 - C-07 and C-09: the deadline is checked on the database clock after the last lock, including when execution waited on a resource lock past the deadline.
 - C-06: a decision after the deadline is rejected. The integration test does not discriminate the exact boundary; the boundary is covered by unit tests and inspection of the SQL only.
 - C-08: two concurrent executions consume the approval once.
+- C-10: while another session holds a lock on the request, execution replies `rolled_back` without waiting for that lock to be released, with no effect on the counters and the approval left unconsumed; a later retry executes exactly once. The reply arrives within the two declared lock-wait bounds (3 s for the request row, 2 s for the follow-up record) plus processing time: 5.025 s was observed. The code before the fix was run as a control and reproduced the unbounded wait, with the blocking and blocked sessions identified in the database.
 - C-11 and decision custody: actual write attempts show that `hap_decider` can only call `hap.decide_request`, that the gateway executor can no longer create approvals, and that only the executor can write the resource.
 - C-13, C-14, C-17: exactly three tools with closed schemas; undeclared input is rejected with no effect; replies carry no internal diagnostics.
 - C-16 (partial): rejections, replays and invocations on unknown requests are recorded.
 - C-18: one leading BOM is accepted and any other leading bytes end the session, verified with a step-by-step protocol client.
+- Privileges of `PUBLIC`: no privilege on the `hap` schema, its tables, columns, sequences or non-trigger functions (172 checks). The two trigger functions keep PostgreSQL's default `EXECUTE` for `PUBLIC`; a trigger function cannot be called directly, so this is recorded, not treated as a defect.
 
-Known open issues (fixes in progress):
+Known open issues:
 
-- C-10: under contention on a request row, the first wait is bounded (3 s), but the follow-up transaction that records the rolled-back invocation can wait without bound.
-- C-18: one repository test that sends the whole stream at once and closes input immediately fails with a leading BOM; the cause is under investigation.
+- Transport end-of-stream anomaly: when the input stream is closed immediately after the requests, some replies can be lost. In a diagnostic run, a clean stream and a stream with a leading BOM behaved the same (3 of 5 runs completed, 2 of 5 ended early), so it is not specific to the BOM. It comes from the transport, not from the BOM handling; it is not fixed.
+- An earlier test procedure sometimes ended with a timeout exit code (124) instead of the test result. It did not reappear in the E1-P7 runs; its cause is unknown.
+- `hap.decide_request` has no bound on its own lock wait. Adding one is deferred hardening, after the current work.
 
 Not yet demonstrated: C-05, C-12, C-15. External verification by the separate conformance verifier (`hap-conformance`) has not yet been performed.
 
@@ -285,7 +297,7 @@ See `.kiro/steering/invariants.md` for complete invariant descriptions.
 | `hap_decider` | yes | `EXECUTE` on `hap.decide_request(uuid, boolean)` and `USAGE` on the schema; no privilege on any table | Grant text in unit tests; attempts by this role on every table fail as expected in the owner's integration environment |
 | `hap_agent` | yes | Read-only on requests and history | Privilege-matrix check (E1-P1, `tests/support.py`) and write attempts on the resource fail as expected in the owner's integration environment |
 | `hap_observer` | yes | Read-only on the resource and history | Same as `hap_agent` |
-| `hap_viewer` | yes | `USAGE` on the schema and `SELECT` on requests, the resource and history; no write, no function, no `hap.approvals`. Created by bootstrap only when its secret file exists. Used by the console (read-access option V) | Grant text and bootstrap behaviour in unit tests. The privilege matrix (`tests/support.py`) and the write, approvals and `hap.decide_request` attempts in `tests/integration/test_console.py` are written and have not been run yet |
+| `hap_viewer` | yes | `USAGE` on the schema and `SELECT` on requests, the resource and history; no write, no function, no `hap.approvals`. Created by bootstrap only when its secret file exists. Used by the console (read-access option V) | Grant text and bootstrap behaviour in unit tests. The privilege matrix (`tests/support.py`) and the write, approvals and `hap.decide_request` attempts in `tests/integration/test_console.py` pass in the owner's integration environment, also with synthetic passwords |
 | `hap_decision_owner` | no | Owns `hap.decide_request`; can read and update requests and insert approvals only through that function | Grant text in unit tests; the function is exercised through `hap_decider` in the integration tests |
 
 `hap.decide_request` runs with the privileges of `hap_decision_owner`, with a fixed `search_path`. It locks the request, rejects it unless it is pending, rejects it and records `expired` when the database clock is at or past the deadline, and otherwise records an approval bound to the request's id, operation and target. Altering the function owner requires a superuser, so bootstrap is run by the database administrator; that is one of the declared exceptions above.
@@ -296,11 +308,13 @@ This repository contains **new code written with Kiro** (Claude Sonnet 4.5) for 
 
 An earlier experimental prototype (`ghostface-testbed`, built with Codex) was used only as a reference for requirements and test criteria. **No code was copied** from that prototype or any other project.
 
-All code in this repository was written specifically for this product by the Kiro builder instance as part of work order GF-01-E1.
+All code in this repository was written specifically for this product by the Kiro builder instance, under work orders GF-01 (E1 and E2) and GF-02 (TB1).
+
+**Not written with Kiro:** the drawing of the ghost in the console (the Braille frames in `hap/console/ghost.py`) was designed with Gemini in Antigravity and embedded unchanged by Kiro. **Prior work:** TEAR, the tamper-evident recorder used by the bridge, existed before this project. It is not modified or copied here; the bridge uses it pinned to commit `996e543` (see [`bridge/README.md`](bridge/README.md)).
 
 E1-P1 and later packages use Claude Sonnet 5.5.
 
-The Núcleo authored commit `1071c55` and the commit that updates this README after `c422c4e` (both documentation only).
+The Núcleo authored commit `1071c55`, the commit that updates this README after `c422c4e`, and the commit that updates it after `0a9e9fd` (all documentation only).
 
 ## License
 
@@ -324,8 +338,9 @@ Development dependencies (pytest, ruff, mypy) are not part of the runtime and ar
 ```
 .
 ├── .kiro/                      # Kiro configuration and specs
+│   ├── agents/                 # ghostface-agent: Kiro as the governed agent (only the HAP tools)
 │   ├── steering/               # Invariants and working rules
-│   └── specs/e1-consent-core/  # E1 requirements, design, tasks
+│   └── specs/                  # Requirements, design and tasks of every package (E1, E2, TB1)
 ├── hap/                        # Main package
 │   ├── __init__.py
 │   ├── catalog.py              # Operation catalog
@@ -337,13 +352,17 @@ Development dependencies (pytest, ruff, mypy) are not part of the runtime and ar
 │   ├── executor.py             # Execution logic
 │   ├── mcp_server/             # MCP server implementation
 │   ├── decide/                 # Decision CLI
-│   ├── console/                 # Human console (Textual terminal UI)
+│   ├── console/                # Human console (Textual terminal UI)
 │   ├── observe/                # Observer CLI
 │   └── bootstrap/              # Database bootstrap
+├── bridge/                     # HAP to TEAR evidence bridge (TypeScript, Node.js 24)
+├── scripts/                    # Demo agent, synthetic secrets generator
 ├── tests/
 │   ├── unit/                   # Unit tests (no database)
-│   └── integration/            # Integration tests (Docker Compose)
+│   ├── integration/            # Integration tests (Docker Compose)
+│   └── synthetic/              # Synthetic-password suite
 ├── compose.yaml                # Docker Compose configuration
+├── compose.synthetic.yaml      # Separate cluster for the synthetic-password suite
 ├── pyproject.toml              # Python package configuration
 ├── LICENSE                     # AGPL-3.0 full text
 └── README.md                   # This file
@@ -351,7 +370,7 @@ Development dependencies (pytest, ruff, mypy) are not part of the runtime and ar
 
 ## Support
 
-This is a development build under work order GF-01-E1. For questions or issues, contact the Núcleo (project owner).
+This is a development build under work orders GF-01 and GF-02. For questions or issues, contact the Núcleo (project owner).
 
 ## Contributing
 
