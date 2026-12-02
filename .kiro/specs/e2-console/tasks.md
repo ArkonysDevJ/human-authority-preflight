@@ -47,3 +47,11 @@ Commit order: spec, RED (tag `e2-tui-p4-red`), change, then Block B (R-25) if Bl
 - [x] 14. Block B: the ghost blinks (R-25), only after Block A is GREEN
   - [x] 14.1 RED: `tests/unit/test_console_ghost_blink.py`
   - [x] 14.2 `BLINK` and `ghost_blink_art` in `hap/console/ghost.py`; `blink`, `unblink` and the timer in `hap/console/app.py`
+
+## Amendment P5: Kiro as the governed agent
+
+Commit order: spec, RED (tag `e2-tui-p5-red`), change, task marks (tag `e2-tui-p5-close`).
+
+- [ ] 15. Kiro custom agent (R-26, R-27)
+  - [ ] 15.1 RED: `tests/unit/test_kiro_agent.py`
+  - [ ] 15.2 `.kiro/agents/ghostface-agent.json` and the README section "Kiro as the governed agent"
