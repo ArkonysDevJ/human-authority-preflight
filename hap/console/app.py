@@ -15,9 +15,10 @@ from rich.text import Text
 from textual import events
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal
+from textual.timer import Timer
 from textual.widgets import DataTable, Static
 
-from hap.console.ghost import MIN_WIDTH, ghost_art, ghost_color
+from hap.console.ghost import MIN_WIDTH, ghost_art, ghost_blink_art, ghost_color
 from hap.console.model import (
     ConsoleData,
     Decision,
@@ -61,12 +62,21 @@ class ConsoleApp(App[None]):
     """
 
     def __init__(
-        self, data: ConsoleData, runner: DecisionRunner, refresh_interval: float = 1.0
+        self,
+        data: ConsoleData,
+        runner: DecisionRunner,
+        refresh_interval: float = 1.0,
+        blink_interval: float | None = 5.0,
+        blink_duration: float = 0.15,
     ) -> None:
         super().__init__()
         self._data = data
         self._runner = runner
         self._interval = refresh_interval
+        self._blink_interval = blink_interval
+        self._blink_duration = blink_duration
+        self._unblink_timer: Timer | None = None
+        self._ghost_key: tuple[str | None, str | None] = (None, None)
         self._rows: list[RequestRow] = []
         self._db_now: datetime | None = None
         self._table_data: list[tuple[str, ...]] = []
@@ -96,6 +106,8 @@ class ConsoleApp(App[None]):
         self.query_one("#ghost", Static).styles.color = ghost_color(None)
         await self.refresh_data()
         self.set_interval(self._interval, self.refresh_data)
+        if self._blink_interval is not None:
+            self.set_interval(self._blink_interval, self.blink)
 
     def _place_ghost(self, width: int) -> None:
         """The ghost is decoration: it disappears when the terminal is narrower than MIN_WIDTH."""
@@ -198,10 +210,43 @@ class ConsoleApp(App[None]):
             self._detail_text = "\n".join(lines)
         self.query_one("#detail", Static).update(self._detail_text)
         status = row.status if row is not None else None
-        self.ghost_text = ghost_art(status)
+        key = (row.request_id if row is not None else None, status)
+        if key != self._ghost_key or self._unblink_timer is None:
+            # A new selection or status shows the open eyes at once, even in the middle of a blink.
+            self._ghost_key = key
+            self._cancel_unblink()
+            self._show_ghost(ghost_art(status), status)
+
+    # -- the ghost -------------------------------------------------------------------------
+
+    def _ghost_status(self) -> str | None:
+        return self._ghost_key[1]
+
+    def _show_ghost(self, text: str, status: str | None) -> None:
+        self.ghost_text = text
         ghost = self.query_one("#ghost", Static)
-        ghost.update(self.ghost_text)
+        ghost.update(text)
         ghost.styles.color = ghost_color(status)
+
+    def _cancel_unblink(self) -> None:
+        if self._unblink_timer is not None:
+            self._unblink_timer.stop()
+            self._unblink_timer = None
+
+    def blink(self) -> None:
+        """Close the ghost's eyes for ``blink_duration`` seconds. Only the ghost panel changes."""
+        if not self.query_one("#ghost", Static).display:
+            return
+        status = self._ghost_status()
+        self._show_ghost(ghost_blink_art(status), status)
+        self._cancel_unblink()
+        self._unblink_timer = self.set_timer(self._blink_duration, self.unblink)
+
+    def unblink(self) -> None:
+        """Open the ghost's eyes again."""
+        self._cancel_unblink()
+        status = self._ghost_status()
+        self._show_ghost(ghost_art(status), status)
 
     async def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
         await self._update_detail()
