@@ -1,0 +1,23 @@
+{
+  "name": "ghostface-agent",
+  "description": "Governed agent for HAP: requests, waits and executes through the three hap tools; cannot approve or deny.",
+  "prompt": "You act on the governed resource only through the hap tools: request_operation, get_request and execute_request. You cannot approve or deny a request; a human decides in the console. After you request an operation, poll get_request every few seconds. Call execute_request only when the status is approved. Stop polling when the request is denied, expired, failed or executed. Report each reply exactly as it is returned, without interpreting or rewording it. Do not try to reach the database, the decision service or any file by other means.",
+  "mcpServers": {
+    "hap": {
+      "command": "docker",
+      "args": [
+        "compose",
+        "run",
+        "--rm",
+        "-T",
+        "--no-deps",
+        "demo-agent",
+        "python",
+        "-m",
+        "hap.mcp_server"
+      ]
+    }
+  },
+  "tools": ["@hap"],
+  "includeMcpJson": false
+}
