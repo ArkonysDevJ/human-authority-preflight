@@ -41,9 +41,9 @@ Commit order: spec, RED A (tag `e2-tui-p3-red`), change A, RED B, change B, task
 
 Commit order: spec, RED (tag `e2-tui-p4-red`), change, then Block B (R-25) if Block A is GREEN, task marks (tag `e2-tui-p4-close`).
 
-- [ ] 13. Block A: Braille ghost with status colour (R-24)
-  - [ ] 13.1 RED: `tests/unit/test_console_ghost_art.py`
-  - [ ] 13.2 `hap/console/ghost.py` (`ART`, `COLOR`, `CAPTION`, `ghost_art`, `ghost_color`), ghost lines of `hap/console/app.py`, `visible` helper typing
-- [ ] 14. Block B: the ghost blinks (R-25), only after Block A is GREEN
-  - [ ] 14.1 RED: `tests/unit/test_console_ghost_blink.py`
-  - [ ] 14.2 `BLINK` and `ghost_blink_art` in `hap/console/ghost.py`; `blink`, `unblink` and the timer in `hap/console/app.py`
+- [x] 13. Block A: Braille ghost with status colour (R-24)
+  - [x] 13.1 RED: `tests/unit/test_console_ghost_art.py`
+  - [x] 13.2 `hap/console/ghost.py` (`ART`, `COLOR`, `CAPTION`, `ghost_art`, `ghost_color`), ghost lines of `hap/console/app.py`, `visible` helper typing
+- [x] 14. Block B: the ghost blinks (R-25), only after Block A is GREEN
+  - [x] 14.1 RED: `tests/unit/test_console_ghost_blink.py`
+  - [x] 14.2 `BLINK` and `ghost_blink_art` in `hap/console/ghost.py`; `blink`, `unblink` and the timer in `hap/console/app.py`
