@@ -35,3 +35,12 @@ Commit order: spec, RED A (tag `e2-tui-p3-red`), change A, RED B, change B, task
 - [x] 12. Block B: ghost panel (R-23), only after Block A is GREEN
   - [x] 12.1 RED: Pilot tests at 160x40 and 90x30
   - [x] 12.2 `hap/console/` ghost panel
+
+
+## Amendment P4: the ghost in Braille and colour
+
+Commit order: spec, RED (tag `e2-tui-p4-red`), change, then Block B (R-25) if Block A is GREEN, task marks (tag `e2-tui-p4-close`).
+
+- [ ] 13. Block A: Braille ghost with status colour (R-24)
+  - [ ] 13.1 RED: `tests/unit/test_console_ghost_art.py`
+  - [ ] 13.2 `hap/console/ghost.py` (`ART`, `COLOR`, `CAPTION`, `ghost_art`, `ghost_color`), ghost lines of `hap/console/app.py`, `visible` helper typing

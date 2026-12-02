@@ -54,3 +54,7 @@ A terminal UI for the person who holds authority: see what agents ask for, decid
 ## Out of scope
 
 TEAR and the bridge in the console; a web UI; authentication of the human beyond `hap.decide`; E2 "Sepulturero"; any change to the MCP tools or the reply shape.
+
+### Amendment P4 (the ghost in Braille and colour)
+
+- R-24. The ghost panel draws a silhouette in Unicode Braille (9 rows of 16 characters in U+2800 to U+28FF, 32 x 36 dots) for each of seven statuses (`idle`, `pending`, `approved`, `executed`, `denied`, `expired`, `failed`). The status shows in the eyes, the dot density and the text colour of the panel (`#rrggbb`, seven distinct colours). `ghost_art(status)` is the rows, an empty line and the caption indented by three spaces; `ghost_color(status)` is the colour; any other status or `None` gives `idle`. The panel colour is set at start-up and every time the ghost is updated. Still decoration only: no data, no keys, no timers. Nothing else in `app.py` changes and the existing ghost tests stay green unchanged. The `no-any-return` mypy error of the `visible` test helper is fixed without weakening the check.
