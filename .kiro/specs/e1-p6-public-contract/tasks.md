@@ -11,6 +11,6 @@
 
 Commit order: spec, RED (tag `e1-p8-red`), change, task marks (tag `e1-p8-close`).
 
-- [ ] T7 Catalog in the published `request_operation` contract (R13)
-  - [ ] T7.1 RED: `tests/unit/test_catalog_contract.py` and `tests/integration/test_catalog_contract.py`
-  - [ ] T7.2 Derive `REQUEST_OPERATION_SCHEMA` from `CATALOG` in `tools.py` and the tool description in `main.py`
+- [x] T7 Catalog in the published `request_operation` contract (R13)
+  - [x] T7.1 RED: `tests/unit/test_catalog_contract.py` and `tests/integration/test_catalog_contract.py`
+  - [x] T7.2 Derive `REQUEST_OPERATION_SCHEMA` from `CATALOG` in `tools.py` and the tool description in `main.py`
