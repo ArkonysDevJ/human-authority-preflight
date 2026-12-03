@@ -369,17 +369,15 @@ See `.kiro/steering/invariants.md` for complete invariant descriptions.
 
 ## Provenance
 
-This repository contains **new code written with Kiro** (Claude Sonnet 4.5) for the Ghostface project.
+This repository contains **new code written with Kiro CLI** for the Ghostface project. The initial E1 build used Claude Sonnet 4.5; E1-P1 and every later package (the rest of E1 up to E1-P8, TB1, and E2 with its correctives) used Claude Sonnet 5.5. Measured by lines inserted outside `LICENSE` and `README.md`, about 70% of the code came after E1-P1.
 
 An earlier experimental prototype (`ghostface-testbed`, built with Codex) was used only as a reference for requirements and test criteria. **No code was copied** from that prototype or any other project.
 
-All code in this repository was written specifically for this product by the Kiro builder instance, under work orders GF-01 (E1 and E2) and GF-02 (TB1).
+All code in this repository, except the drawing noted below, was written specifically for this product by the Kiro builder instance, under work orders GF-01 (E1 and E2) and GF-02 (TB1).
 
 **Not written with Kiro:** the drawing of the ghost in the console (the Braille frames in `hap/console/ghost.py`) was designed with Gemini in Antigravity and embedded unchanged by Kiro. **Prior work:** TEAR, the tamper-evident recorder used by the bridge, existed before this project. It is not modified or copied here; the bridge uses it pinned to commit `996e543` (see [`bridge/README.md`](bridge/README.md)).
 
-E1-P1 and later packages use Claude Sonnet 5.5.
-
-The Núcleo authored commit `1071c55`, the commit that updates this README after `c422c4e`, the commit that updates it after `0a9e9fd`, and the later commit that adds the three demos and the Kiro demo result (all documentation only).
+The Núcleo authored commit `1071c55`, the commit that updates this README after `c422c4e`, the commit that updates it after `0a9e9fd`, the later commit that adds the three demos and the Kiro demo result, and the commit that states which model wrote each part (all documentation only).
 
 ## License
 
