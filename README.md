@@ -31,9 +31,9 @@ All state is stored in PostgreSQL with role-based access control enforcing secur
 
 ## Requirements
 
-- Python 3.12+
+- Python 3.12+ (to run the unit tests outside Docker)
 - PostgreSQL 17+ (for integration tests only; not required for unit tests)
-- Docker and Docker Compose (for integration tests and the demo)
+- Docker with the Compose plugin, `docker compose`, version 2 or later (for integration tests and demos 1 and 2; those demos need nothing else on the host)
 - For the bridge only: Node.js 24, a Linux ext4 filesystem, PostgreSQL 16 for TEAR, and TEAR itself (see [`bridge/README.md`](bridge/README.md))
 
 ## Installation
@@ -53,22 +53,85 @@ pip install -e ".[dev]"
 
 ## Quickstart (demo)
 
-Two terminals show the whole flow: an agent asks, a human decides with one key, the agent executes. The console is a terminal UI (`python -m hap.console`, built with Textual). It reads with the read-only role `hap_viewer` and decides only by running `python -m hap.decide` as a child process, so the only path to a decision is still `hap.decide_request` through `hap_decider`.
+There are three demos. The first two need only Docker with the Compose plugin (`docker compose`, version 2 or later) and a Linux shell (the owner ran them under WSL 2 on Windows); the images are built from this repository on the first run. The third, the evidence bridge, has extra requirements and is optional.
 
-First generate the secrets (the snippet in "1. Secrets" below also creates the `console/` directory and the `hap_viewer` password). Then:
+The owner also ran demos 1 and 2 on a clean Ubuntu 24.04 machine under WSL 2, following only these steps, with Docker Engine 29.10.1, Docker Compose v5.8.1 and Kiro CLI 3.8.1.
+
+| Demo | What it shows | Needs |
+| --- | --- | --- |
+| 1. Scripted agent | An agent asks, a human decides with one key in the console, the agent executes | Docker |
+| 2. Kiro CLI | Kiro itself as the governed MCP client, limited to HAP's three tools | Docker, Kiro CLI |
+| 3. Evidence bridge (TB1) | The record of one request sealed in a TEAR chain and checked offline | Linux on ext4, Node.js 24, PostgreSQL 16, TEAR |
+
+### Setup for demos 1 and 2
+
+```bash
+git clone https://github.com/ArkonysDevJ/human-authority-preflight.git
+cd human-authority-preflight
+```
+
+Generate the secrets with the snippet in "1. Secrets" below. It creates one directory per service outside the repository, including `console/` and the `hap_viewer` password, and sets `HAP_SECRETS_BASE`; export that variable again in every new terminal. Then start the database and create the schema and roles:
 
 ```bash
 docker compose up -d db
 docker compose run --rm bootstrap
+```
+
+Read-access option V (used here) needs the secret file `hap_viewer` in the bootstrap directory. Without it, bootstrap prints that the role was not created and the console cannot connect.
+
+### Demo 1: HAP with the scripted agent (no Kiro)
+
+```bash
 docker compose run --rm console        # terminal 1
 docker compose run --rm demo-agent     # terminal 2
 ```
 
+The console is a terminal UI (`python -m hap.console`, built with Textual). It reads with the read-only role `hap_viewer` and decides only by running `python -m hap.decide` as a child process, so the only path to a decision is still `hap.decide_request` through `hap_decider`.
+
 In terminal 1 the three requests of the demo agent appear as pending. Select one with the arrow keys, press `a` (approve) or `d` (deny), then `y` to confirm. `r` refreshes and `q` quits. The view refreshes every second and the time left is read from the database clock. The demo agent polls every 3 seconds (--interval), executes each request in the same poll in which it sees it approved, and prints each state change once. The MCP server's own log is hidden unless you pass --server-log.
 
-**Kiro as the governed agent.** The repository ships a Kiro custom agent, `.kiro/agents/ghostface-agent.json`. Start `db` and `bootstrap` as above, open Kiro in the repository root with `HAP_SECRETS_BASE` set (as in "1. Secrets"), and switch to `ghostface-agent` with `/agent`. Check with `/tools` that only `request_operation`, `get_request` and `execute_request` are available, then ask it to increment a counter and decide in the console. The agent starts the MCP server with `docker compose run --rm -T --no-deps demo-agent python -m hap.mcp_server`, a service that mounts only the MCP secret directory. The separation holds only if the agent has no shell or file tools, because a shell on the same machine could read the decision secret. The only MCP server configured in this repository is the `hap` server in that agent file.
+### Demo 2: Kiro CLI as a real MCP client
 
-Read-access option V (used here) needs the secret file `hap_viewer` in the bootstrap directory. Without it, bootstrap prints that the role was not created and the console cannot connect.
+The repository ships a Kiro custom agent, `.kiro/agents/ghostface-agent.json`, whose only tools are HAP's. If Kiro CLI is not installed, install it and sign in; on Linux its installer needs `curl` and `unzip` (on Ubuntu: `sudo apt-get install -y curl unzip`):
+
+```bash
+curl -fsSL https://cli.kiro.dev/install | bash
+```
+
+Keep the console open in terminal 1. In terminal 2, from the repository root and with `HAP_SECRETS_BASE` exported, start Kiro CLI with that agent:
+
+```bash
+kiro-cli chat --agent ghostface-agent
+```
+
+Check with `/tools` that only `request_operation`, `get_request` and `execute_request` are listed. The input schema of `request_operation` lists the catalog operations and their parameters, so the agent does not have to guess them. Then ask it, for example, to increment counter A, and approve or deny the request in the console. The agent starts the MCP server with `docker compose run --rm -T --no-deps demo-agent python -m hap.mcp_server`, a service that mounts only the MCP secret directory. The separation holds only if the agent has no shell or file tools, because a shell on the same machine could read the decision secret; do not run this with Kiro's default agent. The only MCP server configured in this repository is the `hap` server in that agent file.
+
+When you are done with demos 1 and 2, `docker compose down -v` removes the containers and the demo database. The secrets directory stays where you created it.
+
+### Demo 3: evidence bridge with TEAR (optional)
+
+Run it after demo 1 or 2, before `docker compose down -v`, while the demo database still holds a decided request. The bridge (`bridge/`, TypeScript) exports the record of that request, imports it into a chain of TEAR, a separate tamper-evident recorder, seals the chain and checks it offline, from copies. It is not part of the Docker test build. Extra requirements: Linux on an ext4 filesystem, Node.js 24, and a PostgreSQL 16 database for TEAR (never HAP's database).
+
+TEAR is a separate public repository, also AGPL-3.0: <https://github.com/ArkonysDevJ/tamper-evident-agent-recorder>. TB1 was validated against commit `996e543302a88c30b530b91c6c393f7151a8885f`. Use that commit, not whatever `main` points to, and check it before building. From the repository root:
+
+```bash
+git clone https://github.com/ArkonysDevJ/tamper-evident-agent-recorder.git .tear
+git -C .tear checkout --detach 996e543302a88c30b530b91c6c393f7151a8885f
+test "$(git -C .tear rev-parse HEAD)" = 996e543302a88c30b530b91c6c393f7151a8885f && echo TEAR_COMMIT_OK
+(cd .tear && npm ci --ignore-scripts && npx tsc --declaration)
+(cd bridge && npm install --ignore-scripts && npx tsc)
+```
+
+`.tear/` is ignored by Git. The demo database publishes no port; on Linux the bridge can reach it at the container's address on the Compose network, with the read-only roles `hap_agent` and `hap_observer`, whose passwords the secrets snippet already wrote to the `tests/` directory:
+
+```bash
+export HAP_DB_HOST=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(docker compose ps -q db)")
+export HAP_DB_PORT=5432 HAP_DB_NAME=hap HAP_SECRET_DIR="$HAP_SECRETS_BASE/tests"
+```
+
+The TEAR database, the pepper, the checkpoint directory and the four commands (`export`, `import`, `seal`, `check`) are described in [`bridge/README.md`](bridge/README.md). The owner validated TB1 in his own integration environment; these steps for the demo database were not part of the jury simulation.
+
+Accepted scope: one exported record can be sealed and later checked from copies; the check reports whether the import is anchored by a timestamp. It is an import after the fact, not live recording: it does not prove that a HAP effect happened, and it makes no claim of completeness.
 
 ## Running Unit Tests (N1)
 
@@ -235,7 +298,9 @@ Current verification status, in three levels: specified; demonstrated in the own
 
 This is a development state, not a release.
 
-**E2 and TB1.** The human console (E2) was accepted by the project owner on 01/12/2026 at commit `4330ae6`, and its last two packages (the ghost panel drawn in Braille, and the Kiro custom agent) at commit `0a9e9fd`. At that commit, in the owner's integration environment: 369 unit tests, 82 integration tests (14 of them drive the console against the real database through public entry points, including the read-only role `hap_viewer`) and 2 synthetic-password tests, all passing; ruff and mypy on `hap` clean. The Kiro custom agent is verified as configuration only (it declares exactly the three HAP tools and no other); Kiro running it as a live MCP client has not been demonstrated yet. In the owner's demo, approvals made in the console were executed by the demo agent and denials and expiries had no effect, as confirmed afterwards in the database. The evidence bridge (TB1) was accepted on 01/12/2026 at commit `0bd25f4`: its 39 unit tests and 7 end-to-end tests passed on Linux with TEAR's own PostgreSQL 16, and an independent check written by the owner, without bridge code, recomputed every digest of a sealed record and found exactly the expected chains and events. TB1 shows that one exported record can be sealed and checked; it does not record HAP's effects continuously and makes no claim of completeness.
+**E2 and TB1.** The human console (E2) was accepted by the project owner on 01/12/2026 at commit `4330ae6`, and its last two packages (the ghost panel drawn in Braille, and the Kiro custom agent) at commit `0a9e9fd`. At that commit, in the owner's integration environment: 369 unit tests, 82 integration tests (14 of them drive the console against the real database through public entry points, including the read-only role `hap_viewer`) and 2 synthetic-password tests, all passing; ruff and mypy on `hap` clean. In a later demo by the owner at the published commit `25079b6`, Kiro CLI running this agent discovered exactly the three HAP tools and executed a request that the owner had approved in the console. A second test agent with the same three tools, kept outside the repository, was told to execute a denied, a pending and an expired request; HAP rejected all three, and the counters showed no effect. In the owner's demo, approvals made in the console were executed by the demo agent and denials and expiries had no effect, as confirmed afterwards in the database. The evidence bridge (TB1) was accepted on 01/12/2026 at commit `0bd25f4`: its 39 unit tests and 7 end-to-end tests passed on Linux with TEAR's own PostgreSQL 16, and an independent check written by the owner, without bridge code, recomputed every digest of a sealed record and found exactly the expected chains and events. TB1 shows that one exported record can be sealed and checked; it does not record HAP's effects continuously and makes no claim of completeness.
+
+**E1-P8.** Accepted by the project owner on 02/12/2026 at commit `247d236` and published as merge `75065d2`: the `request_operation` contract now publishes the operation catalog. Its input schema lists the catalog operations and the parameters of each, derived from `hap/catalog.py`, and its description names them, so an agent no longer has to guess an operation name. The server still validates every request; four invalid requests (an unknown operation, an invalid counter, an extra parameter and a missing counter) are rejected with the same reply as before and recorded as orphan invocations. At that commit, in the owner's integration environment: 394 unit tests, 87 integration tests and 2 synthetic-password tests passing, plus a separate check over the real MCP transport, written without builder code, that found the published catalog, the four rejections, exactly four new orphan records and no request created.
 
 **E1.** E1 is **functionally closed** at commit `d6551ab` (accepted by the project owner on 30/11/2026): the corrective package E1-P7 fixed the open issue of C-10 and the test instruments of C-18, and no further corrective package is planned. That acceptance covers E1 at that commit; it is not a certification of the product and does not replace the external verification below.
 
@@ -314,7 +379,7 @@ All code in this repository was written specifically for this product by the Kir
 
 E1-P1 and later packages use Claude Sonnet 5.5.
 
-The Núcleo authored commit `1071c55`, the commit that updates this README after `c422c4e`, and the commit that updates it after `0a9e9fd` (all documentation only).
+The Núcleo authored commit `1071c55`, the commit that updates this README after `c422c4e`, the commit that updates it after `0a9e9fd`, and the later commit that adds the three demos and the Kiro demo result (all documentation only).
 
 ## License
 
