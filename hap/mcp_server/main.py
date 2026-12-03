@@ -14,6 +14,7 @@ from mcp.server import Server
 from mcp.server.stdio import stdio_server
 
 from hap.bom import checked_text_stream
+from hap.catalog import CATALOG
 from hap.config import load_config, load_startup_config
 from hap.mcp_server.tools import TOOL_SCHEMAS, handle_tool_call
 from hap.models import build_rejection
@@ -22,6 +23,30 @@ logger = logging.getLogger(__name__)
 
 # Create MCP server
 app = Server("hap")
+
+
+def _describe_parameter(name: str, spec: dict[str, Any], required: bool) -> str:
+    """One catalog parameter as text, e.g. ``counter: A | B`` or ``note?: string``."""
+    values = spec.get("enum")
+    shown = " | ".join(str(v) for v in values) if values else str(spec.get("type", "any"))
+    return f"{name}{'' if required else '?'}: {shown}"
+
+
+def request_operation_description() -> str:
+    """The ``request_operation`` tool description, with the catalog read from ``CATALOG``."""
+    entries = []
+    for operation in sorted(CATALOG):
+        schema = CATALOG[operation]["params_schema"]
+        required = set(schema.get("required", []))
+        parameters = ", ".join(
+            _describe_parameter(name, spec, name in required)
+            for name, spec in schema.get("properties", {}).items()
+        )
+        entries.append(f"{operation}({parameters})")
+    return (
+        "Create a pending operation request. A human approves or denies it in the console. "
+        f"Catalog: {', '.join(entries)}."
+    )
 
 
 @app.list_tools()
@@ -34,7 +59,7 @@ async def list_tools() -> list[types.Tool]:
     return [
         types.Tool(
             name="request_operation",
-            description="Create a pending operation request",
+            description=request_operation_description(),
             inputSchema=TOOL_SCHEMAS["request_operation"],
         ),
         types.Tool(

@@ -18,6 +18,7 @@ from uuid import UUID, uuid4
 import jsonschema
 from psycopg import Connection
 
+from hap.catalog import CATALOG
 from hap.config import Config
 from hap.db import get_connection, transaction
 from hap.errors import (
@@ -153,17 +154,39 @@ def _invalid_input(config: Config, tool: str, arguments: Any) -> dict[str, Any]:
     return _run(config, tool, work)
 
 
+def _request_operation_schema() -> dict[str, Any]:
+    """
+    Build the ``request_operation`` input schema from the operation catalog.
+
+    ``operation`` is one of the catalog names. For each operation, its own ``params_schema``
+    (the catalog object itself, not a copy) applies when ``operation`` equals that name
+    (JSON Schema 2020-12 ``if``/``then``). Nothing about an operation is written here.
+    """
+    return {
+        "type": "object",
+        "properties": {
+            "operation": {"type": "string", "enum": sorted(CATALOG)},
+            "params": {"type": "object"},
+        },
+        "required": ["operation", "params"],
+        "additionalProperties": False,
+        "allOf": [
+            {
+                "if": {
+                    "properties": {"operation": {"const": name}},
+                    "required": ["operation"],
+                },
+                "then": {"properties": {"params": CATALOG[name]["params_schema"]}},
+            }
+            for name in sorted(CATALOG)
+        ],
+    }
+
+
 # Tool input schemas (all declare additionalProperties: false per section 4.2). The same
-# objects are published by the server and enforced by ``handle_tool_call``.
-REQUEST_OPERATION_SCHEMA: dict[str, Any] = {
-    "type": "object",
-    "properties": {
-        "operation": {"type": "string"},
-        "params": {"type": "object"},
-    },
-    "required": ["operation", "params"],
-    "additionalProperties": False,
-}
+# objects are published by the server and enforced by ``handle_tool_call``. The catalog is
+# declared in the ``request_operation`` schema; request creation still validates it again.
+REQUEST_OPERATION_SCHEMA: dict[str, Any] = _request_operation_schema()
 
 GET_REQUEST_SCHEMA: dict[str, Any] = {
     "type": "object",
